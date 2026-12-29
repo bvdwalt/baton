@@ -1,0 +1,159 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/bvdwalt/baton/internal/queue"
+)
+
+func TestRunsNeverOverlap(t *testing.T) {
+	s := newSandbox(t)
+	var all []*background
+	for range 6 {
+		all = append(all, s.start("sh", "-c", "echo s >> log; sleep 0.1; echo e >> log"))
+	}
+	for _, p := range all {
+		equal(t, "exit code", p.wait(), 0)
+	}
+	equal(t, "log", strings.ReplaceAll(s.read("repo/log"), "\n", ""), strings.Repeat("se", 6))
+	equal(t, "saved runs", len(s.runs()), 6)
+}
+
+func TestShorterRunGoesFirst(t *testing.T) {
+	s := newSandbox(t)
+	s.earlierRun("sleep 0.2", time.Minute)
+	s.earlierRun("sleep 0.1", time.Second)
+	holder := s.start("sleep", "1.5")
+	s.awaitState(holder, queue.Running)
+	long := s.start("sleep", "0.2")
+	s.awaitState(long, queue.Waiting)
+	short := s.start("sleep", "0.1")
+	s.awaitState(short, queue.Waiting)
+
+	lines := strings.Split(s.baton("queue").stdout, "\n")
+	for i, want := range []string{"sleep 1.5", "sleep 0.1", "sleep 0.2"} {
+		contains(t, lines[i+1], "  "+want+"  ")
+	}
+	contains(t, lines[2], "~1.0s (earlier runs)")
+	for _, p := range []*background{holder, long, short} {
+		equal(t, "exit code", p.wait(), 0)
+	}
+	equal(t, "order", s.commands()[2:], []string{"sleep 1.5", "sleep 0.1", "sleep 0.2"})
+	contains(t, s.baton("queue").stdout, "the queue is empty")
+}
+
+func TestWaitingIsInNoTiming(t *testing.T) {
+	s := newSandbox(t)
+	holder := s.start("sleep", "2.5")
+	s.awaitState(holder, queue.Running)
+	waiting := s.start("sleep", "0.1")
+	equal(t, "exit code", waiting.wait(), 0)
+	contains(t, waiting.stderr(), "waiting for sleep 2.5")
+	contains(t, waiting.stderr(), "after waiting")
+
+	run := s.runs()[1]
+	if run.Took > time.Second || run.Waited < time.Second {
+		t.Errorf("took %v and waited %v", run.Took, run.Waited)
+	}
+	next := s.baton("sleep", "0.1").stderr
+	contains(t, next, "last time 0.")
+	contains(t, next, "median of 1 earlier: 0.")
+	contains(t, s.baton("impact", "2").stdout, "0.1s")
+}
+
+func TestDifferentQueuesRunTogetherAndSaySo(t *testing.T) {
+	s := newSandbox(t)
+	s.script("bin/npm", "#!/bin/sh\nsleep 2\n")
+	web := s.start("npm", "run", "build")
+	s.awaitState(web, queue.Running)
+	build := s.baton("dotnet", "build")
+	lacks(t, build.stderr, "waiting")
+	recipe := s.start("true")
+	s.awaitState(recipe, queue.Waiting)
+	equal(t, "exit code", web.wait(), 0)
+	equal(t, "exit code", recipe.wait(), 0)
+
+	busy := map[string]string{}
+	for _, r := range s.runs() {
+		busy[r.Command] = r.Busy.V
+	}
+	equal(t, "busy queues", busy, map[string]string{"dotnet build": "npm", "npm run build": "dotnet", "true": ""})
+	contains(t, s.baton("dotnet", "build").stderr, "(another queue was busy: not comparable)")
+	contains(t, s.baton("history").stdout, "BUSY")
+}
+
+func TestQueueOption(t *testing.T) {
+	s := newSandbox(t)
+	recipe := s.start("--queue", "npm", "sleep", "2")
+	s.awaitState(recipe, queue.Running)
+	lacks(t, s.baton("dotnet", "build").stderr, "waiting")
+}
+
+func TestKilledBaton(t *testing.T) {
+	s := newSandbox(t)
+	s.realProcesses()
+	first := s.start("sh", "-c", "sleep 2; echo first >> log")
+	s.awaitState(first, queue.Running)
+	check(t, first.Process.Kill())
+	first.wait()
+	contains(t, s.baton("queue").stdout, "leftover")
+	second := s.baton("sh", "-c", "echo second >> log")
+	contains(t, second.stderr, "left behind by a killed baton: sh -c 'sleep 2; echo first >> log'")
+	equal(t, "log", s.read("repo/log"), "first\nsecond\n")
+}
+
+func TestWaitsForDotnetStartedWithoutBaton(t *testing.T) {
+	s := newSandbox(t)
+	s.processes("123 1 dotnet build other\n")
+	p := s.start("dotnet", "build")
+	s.awaitState(p, queue.Next)
+	s.eventually("it says what it waits for", func() bool { return strings.Contains(p.stderr(), "without baton") })
+	equal(t, "saved runs", len(s.runs()), 0)
+	s.processes("")
+	equal(t, "exit code", p.wait(), 0)
+	contains(t, p.stderr(), "waiting for dotnet started without baton, pid 123: dotnet build other")
+
+	s.processes("123 1 dotnet build other\n")
+	s.script("bin/npm", "#!/bin/sh\n")
+	lacks(t, s.baton("npm", "test").stderr, "waiting")
+}
+
+func TestEstimatePrefersTheSamePowerSource(t *testing.T) {
+	s := newSandbox(t)
+	s.realProcesses()
+	s.earlierRunOn("mains", "sleep 9", 100*time.Second)
+	s.earlierRunOn("battery", "sleep 9", 500*time.Second)
+	for source, want := range map[string]string{"AC": "~1m40s (earlier runs)", "Battery": "~8m20s (earlier runs)"} {
+		s.power(source)
+		p := s.start("sleep", "9")
+		s.awaitState(p, queue.Running)
+		contains(t, s.baton("queue").stdout, want)
+		check(t, p.Process.Signal(syscall.SIGTERM))
+		p.wait()
+	}
+}
+
+func TestPrintQueueEstimatesPerQueue(t *testing.T) {
+	now := time.Now()
+	ticket := func(state queue.State, lane queue.Lane, command string) queue.Ticket {
+		return queue.Ticket{State: state, Lane: lane, Command: command, Since: now, Expected: time.Minute, Source: "x"}
+	}
+	var out strings.Builder
+	check(t, printQueue(&out, []queue.Ticket{
+		ticket(queue.Running, queue.Dotnet, "a"), ticket(queue.Waiting, queue.Dotnet, "b"),
+		ticket(queue.Waiting, queue.NPM, "c"), ticket(queue.Waiting, queue.Alone, "d"),
+	}, now))
+	var starts []string
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n")[1:] {
+		fields := strings.Fields(line)
+		starts = append(starts, fmt.Sprint(fields[7], " ", fields[6]))
+	}
+	if want := []string{"a -", "b ~1m00s", "c ~0.0s", "d ~2m00s"}; !slices.Equal(starts, want) {
+		t.Errorf("got %q, want %q in:\n%s", starts, want, out.String())
+	}
+}

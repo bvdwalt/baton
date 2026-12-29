@@ -1,0 +1,449 @@
+package main
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/bvdwalt/baton/internal/dotnet"
+	"github.com/bvdwalt/baton/internal/power"
+	"github.com/bvdwalt/baton/internal/process"
+	"github.com/bvdwalt/baton/internal/queue"
+	"github.com/bvdwalt/baton/internal/shellquote"
+	"github.com/bvdwalt/baton/internal/store"
+)
+
+const (
+	activeLaneVariable = "BATON_ACTIVE"
+
+	notFoundExit   = 127
+	savedTargets   = 20
+	turnInterval   = 500 * time.Millisecond
+	outsideRecheck = 2 * time.Second
+	shownArguments = 100
+)
+
+type request struct {
+	command    []string
+	lane       queue.Lane
+	label      sql.Null[string]
+	before     string
+	switchTo   string
+	comparison sql.Null[string]
+}
+
+func runWithoutQueue(command []string, lane queue.Lane) (replaced bool, err error) {
+	active, nested := os.LookupEnv(activeLaneVariable)
+	switch {
+	case dotnet.SkipsQueue(command):
+	case !nested:
+		return false, nil
+	case !queue.Lane(active).Covers(lane):
+		// Waiting could block forever: a run in the other lane may be waiting for this one.
+		return false, fmt.Errorf("this runs inside the queue %q but needs %q: start the outer command with --queue %s",
+			active, lane, queue.Alone)
+	}
+	env, err := environment(lane)
+	if err != nil {
+		return false, err
+	}
+	path, err := lookPath(command[0], env)
+	if err != nil {
+		return false, err
+	}
+	return true, syscall.Exec(path, command, env)
+}
+
+func environment(lane queue.Lane) ([]string, error) {
+	if !lane.Conflicts(queue.Dotnet) {
+		return os.Environ(), nil
+	}
+	folder, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	variables, err := dotnet.SDKEnvironment(folder)
+	if err != nil {
+		say("%v", err)
+	}
+	return dotnet.Environ(variables), nil
+}
+
+// lookPath searches the PATH that the command gets, which can differ from baton's own.
+func lookPath(name string, env []string) (string, error) {
+	candidates := []string{name}
+	if !strings.Contains(name, "/") {
+		candidates = nil
+		for _, folder := range filepath.SplitList(variable(env, "PATH")) {
+			candidates = append(candidates, filepath.Join(folder, name))
+		}
+	}
+	for _, path := range candidates {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return path, nil
+		}
+	}
+	say("command not found: %s", name)
+	return "", exitError(notFoundExit)
+}
+
+func variable(env []string, name string) string {
+	for _, entry := range slices.Backward(env) {
+		if value, found := strings.CutPrefix(entry, name+"="); found {
+			return value
+		}
+	}
+	return ""
+}
+
+func (r request) execute() (err error) {
+	signals, stop := process.StopSignals()
+	defer stop()
+
+	env, err := environment(r.lane)
+	if err != nil {
+		return err
+	}
+	if _, err := lookPath(r.command[0], env); err != nil {
+		return err
+	}
+	folder, err := workingFolder()
+	if err != nil {
+		return err
+	}
+	repo := checkout(folder)
+	key := comparisonKey(r.command, r.before, folder, repo)
+	stateFolder, err := home()
+	if err != nil {
+		return err
+	}
+	q, err := queue.Open(stateFolder)
+	if err != nil {
+		return err
+	}
+
+	expected := estimate(r.command, key)
+	joined := time.Now()
+	place, err := q.Join(queue.Ticket{
+		PID: os.Getpid(), State: queue.Waiting, Lane: r.lane, Command: shellquote.Join(r.command), Folder: folder,
+		Joined: joined, Since: joined, Expected: expected.Took, Source: expected.Source,
+	})
+	if err != nil {
+		return err
+	}
+	left := false
+	leave := func() ([]queue.Lane, error) {
+		left = true
+		return place.Leave()
+	}
+	defer func() {
+		if !left {
+			_, leaveErr := leave()
+			err = errors.Join(err, leaveErr)
+		}
+	}()
+
+	if err := waitForTurn(place, r.lane, signals); err != nil {
+		return err
+	}
+	waited := time.Since(joined)
+
+	if err := place.Prepare(); err != nil {
+		return err
+	}
+	for _, setup := range []string{r.switchTo, r.before} {
+		if setup == "" {
+			continue
+		}
+		result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), "/bin/sh", []string{"sh", "-c", setup}, signals)
+		if err != nil {
+			return err
+		}
+		if result.ExitCode != 0 {
+			say("'%s' failed with exit code %d", setup, result.ExitCode)
+			return exitError(result.ExitCode)
+		}
+	}
+
+	// A variant can have another global.json.
+	if env, err = environment(r.lane); err != nil {
+		return err
+	}
+	path, err := lookPath(r.command[0], env)
+	if err != nil {
+		return err
+	}
+	temporary, err := os.MkdirTemp("", "baton-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(temporary) }()
+	log := filepath.Join(temporary, "performance.log")
+
+	saved := store.Run{
+		Started: store.FormatStarted(time.Now()), Key: key, Command: shellquote.Join(r.command), Label: r.label,
+		Repo: repo, Branch: git("branch", "--show-current"), SHA: git("rev-parse", "--short", "HEAD"),
+		Dirty: changedFiles(), Waited: waited, Load: load(),
+		Power: power.Source(), Comparison: r.comparison, Queue: sql.Null[string]{V: string(r.lane), Valid: true},
+	}
+	if err := place.Run(); err != nil {
+		return err
+	}
+	begin := time.Now()
+	result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), path,
+		dotnet.WithPerformanceLog(r.command, log), signals)
+	if err != nil {
+		return err
+	}
+	saved.Took = time.Since(begin)
+	saved.ExitCode, saved.Interrupted, saved.CPU = result.ExitCode, result.Interrupted, result.CPU
+	saved.PowerEnd = power.Source()
+	busy, err := leave()
+	if err != nil {
+		say("could not leave the queue: %v", err)
+	}
+	saved.Busy = laneNames(busy)
+	performance, err := dotnet.ReadPerformance(log)
+	if err != nil {
+		say("cannot read the build timings: %v", err)
+	}
+	if err := withStore(func(s *store.Store) error { return saveAndReport(s, saved, performance) }); err != nil {
+		say("could not save this run: %v", err)
+	}
+	if result.ExitCode != 0 {
+		return exitError(result.ExitCode)
+	}
+	return nil
+}
+
+func launch(place *queue.Place, env []string, path string, args []string, signals <-chan os.Signal) (process.Result, error) {
+	cmd := &exec.Cmd{Path: path, Args: args, Env: env, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+	return process.Run(cmd, signals, func(pid int) {
+		id, err := process.Identify(pid)
+		if err == nil {
+			err = place.Started(id)
+		}
+		if err != nil {
+			say("could not save which command to wait for if baton is killed: %v", err)
+		}
+	})
+}
+
+func waitForTurn(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) error {
+	pause := func(d time.Duration) error {
+		select {
+		case s := <-signals:
+			return exitError(process.InterruptedBy(s).ExitCode)
+		case <-time.After(d):
+			return nil
+		}
+	}
+
+	announced := map[string]bool{}
+	announce := func(kind, format string, args ...any) {
+		if !announced[kind] {
+			say(format, args...)
+			announced[kind] = true
+		}
+	}
+	for {
+		blockers, err := place.TryTurn()
+		if err != nil {
+			return err
+		}
+		if len(blockers) == 0 {
+			break
+		}
+		if first := blockers[0]; first.State == queue.Leftover {
+			for _, command := range first.Started {
+				announce(fmt.Sprint(command), "waiting for pid %d, left behind by a killed baton: %s", command.PID, first.Command)
+			}
+		} else {
+			announce("turn", "waiting for %s (in %s); %d more in front, see 'baton queue'",
+				first.Command, first.Folder, len(blockers)-1)
+		}
+		if err := pause(turnInterval); err != nil {
+			return err
+		}
+	}
+
+	for lane.Conflicts(queue.Dotnet) {
+		processes, err := process.ListWithoutBuildServers()
+		if err != nil {
+			say("cannot see dotnet commands started without baton: %v", err)
+			return nil
+		}
+		build, found := dotnet.FindBuild(processes)
+		if !found {
+			return nil
+		}
+		announce("outside", "waiting for dotnet started without baton, pid %d: %.*s", build.PID, shownArguments, build.Args)
+		if err := pause(outsideRecheck); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func workingFolder() (string, error) {
+	folder, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(folder)
+}
+
+func git(args ...string) string {
+	out, err := exec.Command("git", args...).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func changedFiles() int {
+	count := 0
+	for range strings.Lines(git("status", "--porcelain")) {
+		count++
+	}
+	return count
+}
+
+func checkout(folder string) string {
+	if root := git("rev-parse", "--show-toplevel"); root != "" {
+		return root
+	}
+	return folder
+}
+
+func comparisonKey(command []string, before, folder, repo string) string {
+	key := shellquote.Join(dotnet.WithoutTuning(command))
+	if before != "" {
+		key += "  (before: " + before + ")"
+	}
+	key = strings.ReplaceAll(key, repo+"/", "")
+	root, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		root = repo
+	}
+	if where, err := filepath.Rel(root, folder); err == nil && where != "." {
+		key = where + "$ " + key
+	}
+	return key
+}
+
+func estimate(command []string, key string) store.Estimate {
+	expected := store.Guess()
+	err := withStore(func(s *store.Store) (err error) {
+		expected, err = s.Estimate(command, key, power.Source())
+		return err
+	})
+	if err != nil {
+		say("cannot estimate from earlier runs: %v", err)
+	}
+	return expected
+}
+
+var loadAverage = regexp.MustCompile(`load averages?: (\d+\.\d+)`)
+
+func load() sql.Null[float64] {
+	cmd := exec.Command("uptime")
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	out, err := cmd.Output()
+	if err != nil {
+		return sql.Null[float64]{}
+	}
+	match := loadAverage.FindSubmatch(out)
+	if match == nil {
+		return sql.Null[float64]{}
+	}
+	average, err := strconv.ParseFloat(string(match[1]), 64)
+	return sql.Null[float64]{V: average, Valid: err == nil}
+}
+
+func laneNames(lanes []queue.Lane) sql.Null[string] {
+	names := make([]string, len(lanes))
+	for i, lane := range lanes {
+		names[i] = string(lane)
+	}
+	return sql.Null[string]{V: strings.Join(names, ","), Valid: len(names) > 0}
+}
+
+func saveAndReport(s *store.Store, r store.Run, performance dotnet.Performance) error {
+	if !r.Label.Valid {
+		label, err := s.DefaultLabel(r.Repo)
+		if err != nil {
+			return err
+		}
+		r.Label = label
+	}
+	projects, known := performance.Projects()
+	r.Projects = sql.Null[int64]{V: int64(projects), Valid: known}
+	r.Compiled = int64(performance.Compiled())
+	testing, tested := performance.Testing()
+	r.Testing = sql.Null[time.Duration]{V: testing, Valid: tested}
+
+	id, err := s.Save(r, performance.Slowest(savedTargets))
+	if err != nil {
+		return err
+	}
+	r.ID = id
+	earlier, err := s.EarlierLike(r)
+	if err != nil {
+		return err
+	}
+	say("%s", summary(r, earlier))
+	return nil
+}
+
+func summary(r store.Run, earlier []store.Run) string {
+	var line strings.Builder
+	add := func(format string, args ...any) { _, _ = fmt.Fprintf(&line, format, args...) }
+
+	add("run %d took %s", r.ID, duration(r.Took))
+	if r.Testing.Valid {
+		add(" (%s of it running tests)", duration(r.Testing.V))
+	}
+	if r.Waited > time.Second {
+		add(" after waiting %s", duration(r.Waited))
+	}
+	if r.Projects.Valid {
+		add(", compiled %s projects", compiled(r))
+	}
+	switch {
+	case r.Interrupted:
+		add(", interrupted")
+	case r.ExitCode != 0:
+		add(", exit code %d", r.ExitCode)
+	case len(earlier) > 0:
+		add("%s", lastTime(r, earlier))
+	}
+	if r.Label.Valid {
+		add(" [%s]", r.Label.V)
+	}
+	return line.String()
+}
+
+func lastTime(r store.Run, earlier []store.Run) string {
+	var reasons []string
+	if samePower := store.OnPower(earlier, r.Power); len(samePower) > 0 && !r.PowerChanged() {
+		earlier = samePower
+	} else {
+		reasons = append(reasons, differentPower)
+	}
+	last := earlier[0]
+	if r.Busy.Valid || last.Busy.Valid {
+		reasons = append(reasons, busyQueue)
+	}
+	return fmt.Sprintf("; last time %s (run %d, compiled %s), median of %d earlier: %s%s", duration(last.Took), last.ID,
+		compiled(last), len(earlier), duration(store.MedianTook(earlier)), notComparable(reasons))
+}
