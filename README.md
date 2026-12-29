@@ -64,10 +64,9 @@ just check      # formatting, linter, and tests with the race detector
 
 ## Background
 
-baton started as `dn`, a Python script that ran one dotnet command at a time. Several coding sessions on one Mac were
-starting builds at once, and the builds slowed each other down. The script also saved timings, to show which speed-ups
-helped.
+baton replaces `dn`, a Python script that ran one dotnet command at a time and saved how long each one took. Several
+Claude Code sessions on one Mac had started builds at the same time, and the builds slowed each other down.
 
-The Go version can queue any command, so it needed a name that was not about dotnet. In a relay race only the runner
-who holds the baton runs. `dn` still works as a short form of `baton dotnet`, and baton can read the history that the
-script saved.
+`dn` had one queue, for dotnet and for commands that call dotnet. baton has a queue for dotnet, one for npm, and runs
+every other command alone. The name comes from relay races, where only the runner who holds the baton runs. baton can
+read the `runs.db` file that `dn` saved.
