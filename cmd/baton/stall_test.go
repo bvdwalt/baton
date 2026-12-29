@@ -67,6 +67,25 @@ func TestIdleDotnetIsQuiet(t *testing.T) {
 	equal(t, "quiet time", quiet, 30*time.Second)
 }
 
+func TestShortBurstOfAnIdleProcessIsQuiet(t *testing.T) {
+	const burst = 500 * time.Millisecond
+	now := time.Now()
+	p := startProgress(now)
+	checks := 0
+	var quiet time.Duration
+	for i, cpu := range []time.Duration{0, 0, 0, burst, burst, burst} {
+		now = now.Add(10 * time.Second)
+		got, checked := p.measured(now, process.CPUTimes{1: time.Minute + cpu}, 0)
+		if checked {
+			checks++
+			quiet = got
+		}
+		equal(t, "checked", checked, i == 2 || i == 5)
+	}
+	equal(t, "checks", checks, 2)
+	equal(t, "quiet time", quiet, 30*time.Second)
+}
+
 func TestProgress(t *testing.T) {
 	const interval = 30 * time.Second
 	const tooLittle = time.Duration(quietShare * float64(interval) / 2)

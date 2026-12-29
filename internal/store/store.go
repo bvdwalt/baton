@@ -40,6 +40,12 @@ type Run struct {
 	LongestQuiet sql.Null[time.Duration]
 
 	ProjectFolder string
+
+	LoadPeak       sql.Null[float64]
+	SwapPeakMB     sql.Null[float64]
+	OtherCores     sql.Null[float64]
+	OtherCoresPeak sql.Null[float64]
+	OtherPrograms  sql.Null[string]
 }
 
 func FormatStarted(t time.Time) string { return t.Format(startedLayout) }
@@ -59,7 +65,7 @@ const (
 
 	columns = `id, started, key, command, label, repo, branch, sha, dirty, waited, seconds, test_seconds, cpu, load,
 	exit_code, interrupted, projects, compiled, power, power_end, comparison, queue, busy,
-	longest_quiet, ` + projectFolderOrRepo
+	longest_quiet, ` + projectFolderOrRepo + `, load_peak, swap_peak_mb, other_cores, other_cores_peak, other_programs`
 )
 
 type Store struct{ db *sql.DB }
@@ -120,7 +126,8 @@ func (s *Store) query(where string, args ...any) (runs []Run, err error) {
 		var testing, quiet sql.Null[float64]
 		if err := rows.Scan(&r.ID, &r.Started, &r.Key, &r.Command, &r.Label, &r.Repo, &r.Branch, &r.SHA, &r.Dirty,
 			&waited, &took, &testing, &cpu, &r.Load, &r.ExitCode, &r.Interrupted, &r.Projects, &r.Compiled,
-			&r.Power, &r.PowerEnd, &r.Comparison, &r.Queue, &r.Busy, &quiet, &r.ProjectFolder); err != nil {
+			&r.Power, &r.PowerEnd, &r.Comparison, &r.Queue, &r.Busy, &quiet, &r.ProjectFolder,
+			&r.LoadPeak, &r.SwapPeakMB, &r.OtherCores, &r.OtherCoresPeak, &r.OtherPrograms); err != nil {
 			return nil, err
 		}
 		r.Waited, r.Took, r.CPU = duration(waited), duration(took), duration(cpu)
@@ -144,10 +151,12 @@ func (s *Store) Save(r Run, slowest []dotnet.Target) (id int64, err error) {
 	quiet := sql.Null[float64]{V: r.LongestQuiet.V.Seconds(), Valid: r.LongestQuiet.Valid}
 	result, err := tx.Exec(`INSERT INTO runs (started, key, command, label, repo, branch, sha, dirty, waited, seconds,
 		test_seconds, cpu, load, exit_code, interrupted, projects, compiled, power, power_end, comparison, queue, busy,
-		longest_quiet, project_folder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		longest_quiet, project_folder, load_peak, swap_peak_mb, other_cores, other_cores_peak, other_programs)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Started, r.Key, r.Command, r.Label, r.Repo, r.Branch, r.SHA, r.Dirty, r.Waited.Seconds(), r.Took.Seconds(),
 		testing, r.CPU.Seconds(), r.Load, r.ExitCode, r.Interrupted, r.Projects, r.Compiled, r.Power, r.PowerEnd,
-		r.Comparison, r.Queue, r.Busy, quiet, r.ProjectFolder)
+		r.Comparison, r.Queue, r.Busy, quiet, r.ProjectFolder, r.LoadPeak, r.SwapPeakMB, r.OtherCores,
+		r.OtherCoresPeak, r.OtherPrograms)
 	if err != nil {
 		return 0, err
 	}

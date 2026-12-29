@@ -2,6 +2,7 @@ package process
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -11,20 +12,53 @@ import (
 
 type CPUTimes map[int]time.Duration
 
+type Measurement struct {
+	Own          CPUTimes
+	Others       CPUTimes
+	ProgramNames map[int]string
+}
+
 // A build server can belong to an earlier build, so allBuildServers adds those that root did not start.
-func MeasureCPU(root int, allBuildServers bool) (CPUTimes, error) {
-	cmd := exec.Command("ps", "-Ao", "pid=,ppid=,time=,args=")
+func MeasureCPU(root int, allBuildServers bool) (Measurement, error) {
+	listing, err := ps("pid=,ppid=,time=,args=")
+	if err != nil {
+		return Measurement{}, err
+	}
+	names, err := ps("pid=,comm=")
+	if err != nil {
+		return Measurement{}, err
+	}
+	own, others := cpuOf(listing, root, allBuildServers)
+	delete(others, os.Getpid())
+	return Measurement{Own: own, Others: others, ProgramNames: parseNames(names)}, nil
+}
+
+func ps(columns string) (string, error) {
+	cmd := exec.Command("ps", "-Ao", columns)
 	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("measure CPU time: %w", err)
+		return "", fmt.Errorf("measure CPU time: %w", err)
 	}
-	return cpuOf(string(out), root, allBuildServers), nil
+	return string(out), nil
 }
 
-func cpuOf(listing string, root int, allBuildServers bool) CPUTimes {
+func parseNames(listing string) map[int]string {
+	names := map[int]string{}
+	for line := range strings.Lines(listing) {
+		id, program, found := strings.Cut(strings.TrimSpace(line), " ")
+		pid, err := strconv.Atoi(id)
+		if !found || err != nil {
+			continue
+		}
+		names[pid] = strings.TrimSpace(program[strings.LastIndex(program, "/")+1:])
+	}
+	return names
+}
+
+func cpuOf(listing string, root int, allBuildServers bool) (own, others CPUTimes) {
 	var processes []Process
-	all := CPUTimes{}
+	others = CPUTimes{}
 	for line := range strings.Lines(listing) {
 		fields := strings.Fields(line)
 		if len(fields) < 4 {
@@ -37,7 +71,7 @@ func cpuOf(listing string, root int, allBuildServers bool) CPUTimes {
 			continue
 		}
 		processes = append(processes, Process{PID: pid, Parent: parent, Args: strings.Join(fields[3:], " ")})
-		all[pid] = used
+		others[pid] = used
 	}
 
 	pids := tree(processes, root)
@@ -48,12 +82,14 @@ func cpuOf(listing string, root int, allBuildServers bool) CPUTimes {
 			}
 		}
 	}
-	for pid := range all {
-		if !slices.Contains(pids, pid) {
-			delete(all, pid)
+	own = CPUTimes{}
+	for pid, used := range others {
+		if slices.Contains(pids, pid) {
+			own[pid] = used
+			delete(others, pid)
 		}
 	}
-	return all
+	return own, others
 }
 
 // parseCPUTime reads minutes:seconds.hundredths from macOS and [days-]hours:minutes:seconds from Linux.

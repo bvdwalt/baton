@@ -13,6 +13,8 @@ import (
 
 func text(s string) sql.Null[string] { return sql.Null[string]{V: s, Valid: true} }
 
+func number(f float64) sql.Null[float64] { return sql.Null[float64]{V: f, Valid: true} }
+
 func open(t *testing.T, path string) *Store {
 	t.Helper()
 	conn, err := db.Connect(path)
@@ -38,7 +40,8 @@ func TestSaveFindAndDrop(t *testing.T) {
 		Command: "dotnet build", Label: text("l"), Dirty: 2,
 		Waited: 90 * time.Second, Took: 1500 * time.Millisecond, ExitCode: 3, Interrupted: true, Compiled: 4,
 		Testing: sql.Null[time.Duration]{V: time.Second, Valid: true}, Power: text("mains"), Comparison: text("c"),
-		LongestQuiet: sql.Null[time.Duration]{V: 90 * time.Second, Valid: true}}
+		LongestQuiet: sql.Null[time.Duration]{V: 90 * time.Second, Valid: true}, LoadPeak: number(31.5),
+		SwapPeakMB: number(1373.81), OtherCores: number(5.8), OtherCoresPeak: number(9.1), OtherPrograms: text("a 5.8")}
 	want.ID = save(t, s, want, dotnet.Target{Name: "a", Took: time.Second, Calls: 1})
 	got, err := s.Find(want.ID)
 	if err != nil || got != want {

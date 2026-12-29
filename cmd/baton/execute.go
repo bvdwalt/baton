@@ -204,10 +204,10 @@ func (r request) execute() (err error) {
 	if err := place.Run(); err != nil {
 		return err
 	}
-	stalls := newStallWatch(place, r.lane, log, folder)
+	watch := newRunWatch(place, r.lane, log, folder)
 	result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), path,
-		dotnet.WithPerformanceLog(r.command, log), signals, stalls.start)
-	saved.LongestQuiet = stalls.stop()
+		dotnet.WithPerformanceLog(r.command, log), signals, watch.start)
+	watch.stop(&saved)
 	if err != nil {
 		return err
 	}
@@ -386,12 +386,29 @@ func load() sql.Null[float64] {
 	if err != nil {
 		return sql.Null[float64]{}
 	}
-	match := loadAverage.FindSubmatch(out)
+	return numberIn(out, loadAverage)
+}
+
+var usedSwap = regexp.MustCompile(`used = (\d+\.\d+)M`)
+
+// swapMB has no value on Linux, which has no vm.swapusage.
+func swapMB() sql.Null[float64] {
+	cmd := exec.Command("sysctl", "-n", "vm.swapusage")
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	out, err := cmd.Output()
+	if err != nil {
+		return sql.Null[float64]{}
+	}
+	return numberIn(out, usedSwap)
+}
+
+func numberIn(text []byte, pattern *regexp.Regexp) sql.Null[float64] {
+	match := pattern.FindSubmatch(text)
 	if match == nil {
 		return sql.Null[float64]{}
 	}
-	average, err := strconv.ParseFloat(string(match[1]), 64)
-	return sql.Null[float64]{V: average, Valid: err == nil}
+	number, err := strconv.ParseFloat(string(match[1]), 64)
+	return sql.Null[float64]{V: number, Valid: err == nil}
 }
 
 func laneNames(lanes []queue.Lane) sql.Null[string] {
@@ -426,6 +443,9 @@ func saveAndReport(s *store.Store, r store.Run, performance dotnet.Performance) 
 		return err
 	}
 	say("%s", summary(r, earlier))
+	if r.OtherCores.V >= noticeableCores {
+		say("other processes used %.1f cores, mostly %s", r.OtherCores.V, r.OtherPrograms.V)
+	}
 	return nil
 }
 

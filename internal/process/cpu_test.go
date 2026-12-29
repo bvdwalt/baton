@@ -35,12 +35,14 @@ func TestCPUOfCountsChildrenAndBuildServers(t *testing.T) {
 broken line
 `
 	own := CPUTimes{10: time.Second, 11: 2 * time.Second, 12: 3 * time.Second}
-	if got := cpuOf(listing, 10, false); !maps.Equal(got, own) {
-		t.Errorf("got %v, want %v", got, own)
+	others := CPUTimes{1: 9 * time.Minute, 20: 4 * time.Second, 30: 5 * time.Second}
+	if got, rest := cpuOf(listing, 10, false); !maps.Equal(got, own) || !maps.Equal(rest, others) {
+		t.Errorf("got %v and others %v, want %v and %v", got, rest, own, others)
 	}
 	own[20] = 4 * time.Second
-	if got := cpuOf(listing, 10, true); !maps.Equal(got, own) {
-		t.Errorf("with build servers: got %v, want %v", got, own)
+	delete(others, 20)
+	if got, rest := cpuOf(listing, 10, true); !maps.Equal(got, own) || !maps.Equal(rest, others) {
+		t.Errorf("with build servers: got %v and others %v, want %v and %v", got, rest, own, others)
 	}
 }
 
@@ -93,7 +95,7 @@ func TestMeasureCPUSeesABusyGrandchild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if used, _ := now.Since(first); used > 0 {
+		if used, _ := now.Own.Since(first.Own); used > 0 {
 			return
 		}
 	}

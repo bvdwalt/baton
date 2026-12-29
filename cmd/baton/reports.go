@@ -27,6 +27,8 @@ const (
 	shownQueuedLine  = 90
 	unknown          = "-"
 	secondsPerMinute = 60
+	shownPrograms    = 3
+	noticeableCores  = 2
 )
 
 func notComparable(reasons []string) string {
@@ -63,6 +65,21 @@ func loadText(r store.Run) string {
 		return unknown
 	}
 	return fmt.Sprintf("%.0f", r.Load.V)
+}
+
+func loadRange(r store.Run) string {
+	if !r.LoadPeak.Valid {
+		return loadText(r)
+	}
+	return fmt.Sprintf("%s, peak %.0f", loadText(r), r.LoadPeak.V)
+}
+
+func otherCores(r store.Run) string {
+	return orUnknown(fmt.Sprintf("%.1f", r.OtherCores.V), r.OtherCores.Valid)
+}
+
+func otherCoresRange(r store.Run) string {
+	return orUnknown(fmt.Sprintf("%.1f cores, peak %.1f", r.OtherCores.V, r.OtherCoresPeak.V), r.OtherCores.Valid)
 }
 
 func orUnknown(text string, known bool) string {
@@ -156,13 +173,15 @@ func history(out io.Writer, s *store.Store, args []string) error {
 	if err != nil {
 		return err
 	}
-	rows := [][]string{{"ID", "STARTED", "TOOK", "TESTS", "COMPILED", "LOAD", "POWER", "BUSY", "RESULT", "TRIED", "COMMAND"}}
+	rows := [][]string{{"ID", "STARTED", "TOOK", "TESTS", "COMPILED", "LOAD", "OTHERS", "POWER", "BUSY", "RESULT",
+		"TRIED", "COMMAND"}}
 	for _, r := range runs {
 		rows = append(rows, []string{strconv.FormatInt(r.ID, 10), first(r.Started, len("2006-01-02 15:04")),
-			duration(r.Took), testTime(r), compiled(r), loadText(r), powerText(r), orUnknown(r.Busy.V, r.Busy.Valid),
-			resultText(r), first(orUnknown(r.Label.V, r.Label.Valid), shownLabel), r.Command})
+			duration(r.Took), testTime(r), compiled(r), loadText(r), otherCores(r), powerText(r),
+			orUnknown(r.Busy.V, r.Busy.Valid), resultText(r), first(orUnknown(r.Label.V, r.Label.Valid), shownLabel),
+			r.Command})
 	}
-	return table(out, rows, "ID", "TOOK", "TESTS", "COMPILED", "LOAD")
+	return table(out, rows, "ID", "TOOK", "TESTS", "COMPILED", "LOAD", "OTHERS")
 }
 
 type orderedGroups[T any] struct {
@@ -365,7 +384,10 @@ func details(r store.Run) []detail {
 		{"tests", testTime(r)},
 		{"quiet", orUnknown(duration(r.LongestQuiet.V), r.LongestQuiet.Valid)},
 		{"waited", duration(r.Waited)},
-		{"load", loadText(r)},
+		{"load", loadRange(r)},
+		{"others", otherCoresRange(r)},
+		{"mostly", orUnknown(r.OtherPrograms.V, r.OtherPrograms.Valid)},
+		{"swap", orUnknown(fmt.Sprintf("%.0f MB", r.SwapPeakMB.V), r.SwapPeakMB.Valid)},
 		{"power", powerText(r)},
 		{"queue", orUnknown(r.Queue.V, r.Queue.Valid)},
 		{"busy", orUnknown(r.Busy.V, r.Busy.Valid)},
