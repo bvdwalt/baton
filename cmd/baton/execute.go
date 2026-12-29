@@ -24,6 +24,7 @@ import (
 
 const (
 	activeLaneVariable = "BATON_ACTIVE"
+	ticketVariable     = "BATON_TICKET"
 
 	notFoundExit   = 127
 	savedTargets   = 20
@@ -43,6 +44,13 @@ type request struct {
 
 func (o options) runWithoutQueue(command []string, lane queue.Lane) (replaced bool, err error) {
 	active, nested := os.LookupEnv(activeLaneVariable)
+	ticket, hasTicket := os.LookupEnv(ticketVariable)
+	startedByOlderBaton := nested && !hasTicket
+	if nested && !startedByOlderBaton {
+		if nested, err = queue.HasTurn(ticket); err != nil {
+			return false, fmt.Errorf("check the outer run: %w", err)
+		}
+	}
 	switch {
 	case dotnet.SkipsQueue(command):
 	case !nested:
@@ -234,6 +242,7 @@ func (r request) execute() (err error) {
 
 func launch(place *queue.Place, env []string, path string, args []string, signals <-chan os.Signal,
 	started func(pid int)) (process.Result, error) {
+	env = append(env, ticketVariable+"="+place.TicketPath())
 	cmd := &exec.Cmd{Path: path, Args: args, Env: env, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	return process.Run(cmd, signals, func(pid int) {
 		id, err := process.Identify(pid)

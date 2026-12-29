@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -105,6 +107,27 @@ func TestKilledBaton(t *testing.T) {
 	second := s.baton("sh", "-c", "echo second >> log")
 	contains(t, second.stderr, "left behind by a killed baton: sh -c 'sleep 2; echo first >> log'")
 	equal(t, "log", s.read("repo/log"), "first\nsecond\n")
+}
+
+func TestABackgroundCommandQueuesAfterItsRunEnds(t *testing.T) {
+	s := newSandbox(t)
+	equal(t, "exit code", s.baton("sh", "-c", "(sleep 1; baton echo late) >/dev/null 2>&1 &").code, 0)
+	s.eventually("the late command has its own run", func() bool { return slices.Contains(s.commands(), "echo late") })
+}
+
+func TestACommandLeftByAKilledBatonKeepsItsTurn(t *testing.T) {
+	s := newSandbox(t)
+	s.realProcesses()
+	p := s.start("sh", "-c", "sleep 1; baton echo inner > inner; echo done > done")
+	s.awaitState(p, queue.Running)
+	check(t, p.Process.Kill())
+	p.wait()
+	s.eventually("the command ended", func() bool {
+		_, err := os.Stat(filepath.Join(s.repo, "done"))
+		return err == nil
+	})
+	equal(t, "output", s.read("repo/inner"), "inner\n")
+	equal(t, "saved runs", len(s.runs()), 0)
 }
 
 func TestWaitsForDotnetStartedWithoutBaton(t *testing.T) {
