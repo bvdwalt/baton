@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bvdwalt/baton/internal/process"
-	"github.com/bvdwalt/baton/internal/queue"
+	"github.com/jigsmiths/baton/internal/process"
+	"github.com/jigsmiths/baton/internal/queue"
 )
 
 func TestStalledRunIsMarkedUntilItMakesProgress(t *testing.T) {

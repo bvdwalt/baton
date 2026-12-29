@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bvdwalt/baton/internal/dotnet"
+	"github.com/jigsmiths/baton/internal/dotnet"
 )
 
 const denial = "Run dotnet through baton: `baton dotnet %s ...` with the same arguments. baton runs one dotnet command " +

@@ -14,12 +14,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bvdwalt/baton/internal/dotnet"
-	"github.com/bvdwalt/baton/internal/power"
-	"github.com/bvdwalt/baton/internal/process"
-	"github.com/bvdwalt/baton/internal/queue"
-	"github.com/bvdwalt/baton/internal/shellquote"
-	"github.com/bvdwalt/baton/internal/store"
+	"github.com/jigsmiths/baton/internal/dotnet"
+	"github.com/jigsmiths/baton/internal/power"
+	"github.com/jigsmiths/baton/internal/process"
+	"github.com/jigsmiths/baton/internal/queue"
+	"github.com/jigsmiths/baton/internal/shellquote"
+	"github.com/jigsmiths/baton/internal/store"
 )
 
 const (

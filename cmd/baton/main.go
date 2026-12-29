@@ -13,10 +13,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/bvdwalt/baton/internal/db"
-	"github.com/bvdwalt/baton/internal/dotnet"
-	"github.com/bvdwalt/baton/internal/queue"
-	"github.com/bvdwalt/baton/internal/store"
+	"github.com/jigsmiths/baton/internal/db"
+	"github.com/jigsmiths/baton/internal/dotnet"
+	"github.com/jigsmiths/baton/internal/queue"
+	"github.com/jigsmiths/baton/internal/store"
 )
 
 var version = "dev"

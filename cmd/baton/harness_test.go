@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bvdwalt/baton/internal/db"
-	"github.com/bvdwalt/baton/internal/queue"
-	"github.com/bvdwalt/baton/internal/store"
+	"github.com/jigsmiths/baton/internal/db"
+	"github.com/jigsmiths/baton/internal/queue"
+	"github.com/jigsmiths/baton/internal/store"
 )
 
 const (

@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bvdwalt/baton/internal/process"
+	"github.com/jigsmiths/baton/internal/process"
 )
 
 type State string

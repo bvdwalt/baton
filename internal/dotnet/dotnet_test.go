@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bvdwalt/baton/internal/process"
+	"github.com/jigsmiths/baton/internal/process"
 )
 
 func TestFindBuild(t *testing.T) {

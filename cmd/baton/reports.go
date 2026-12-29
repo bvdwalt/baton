@@ -12,8 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bvdwalt/baton/internal/queue"
-	"github.com/bvdwalt/baton/internal/store"
+	"github.com/jigsmiths/baton/internal/queue"
+	"github.com/jigsmiths/baton/internal/store"
 )
 
 const (

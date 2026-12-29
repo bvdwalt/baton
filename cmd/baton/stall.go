@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bvdwalt/baton/internal/process"
-	"github.com/bvdwalt/baton/internal/queue"
+	"github.com/jigsmiths/baton/internal/process"
+	"github.com/jigsmiths/baton/internal/queue"
 )
 
 // An idle dotnet build still uses a little CPU time, so a run below this share of one core counts as quiet.
