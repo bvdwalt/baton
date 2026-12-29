@@ -34,7 +34,8 @@ func save(t *testing.T, s *Store, r Run, targets ...dotnet.Target) int64 {
 
 func TestSaveFindAndDrop(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "new folder", "runs.db"))
-	want := Run{Started: "2026-01-02 03:04:05", Key: "k", Command: "dotnet build", Label: text("l"), Dirty: 2,
+	want := Run{Started: "2026-01-02 03:04:05", Repo: "/tree", ProjectFolder: "/main", Key: "k",
+		Command: "dotnet build", Label: text("l"), Dirty: 2,
 		Waited: 90 * time.Second, Took: 1500 * time.Millisecond, ExitCode: 3, Interrupted: true, Compiled: 4,
 		Testing: sql.Null[time.Duration]{V: time.Second, Valid: true}, Power: text("mains"), Comparison: text("c"),
 		LongestQuiet: sql.Null[time.Duration]{V: 90 * time.Second, Valid: true}}
@@ -84,6 +85,9 @@ func TestHistoryOfThePythonVersion(t *testing.T) {
 	if err != nil || r.Took != 12250*time.Millisecond || r.Projects.V != 31 || r.Comparison.Valid || r.Label.Valid {
 		t.Errorf("got %+v, %v", r, err)
 	}
+	if runs, err := s.WithKey("/r", "dotnet build X"); err != nil || len(runs) != 1 {
+		t.Errorf("runs of its project: got %+v, %v", runs, err)
+	}
 	if id := save(t, s, Run{Key: "dotnet build X", Command: "dotnet build X"}); id != 8 {
 		t.Errorf("the next run got ID %d", id)
 	}
@@ -94,7 +98,7 @@ func TestEstimate(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "runs.db"))
 	estimate := func(want time.Duration, source string, key, power string, command ...string) {
 		t.Helper()
-		got, err := s.Estimate(command, key, text(power))
+		got, err := s.Estimate(command, "/r", key, text(power))
 		if err != nil || got != (Estimate{want, source}) {
 			t.Errorf("%v: got %+v, %v, want %v from %s", command, got, err, want, source)
 		}
@@ -103,8 +107,11 @@ func TestEstimate(t *testing.T) {
 
 	add := func(command, key, power string, took time.Duration, exitCode int) {
 		t.Helper()
-		save(t, s, Run{Command: command, Key: key, Power: text(power), Took: took, Waited: time.Hour, ExitCode: exitCode})
+		save(t, s, Run{ProjectFolder: "/r", Command: command, Key: key, Power: text(power), Took: took,
+			Waited: time.Hour, ExitCode: exitCode})
 	}
+	save(t, s, Run{ProjectFolder: "/other", Command: "npm run test", Key: "npm run test", Power: text("mains"),
+		Took: time.Second})
 	add("dotnet build X", "dotnet build X", "mains", 10*time.Second, 0)
 	add("dotnet build X", "dotnet build X", "mains", 20*time.Second, 0)
 	add("dotnet build X", "dotnet build X", "mains", time.Second, 1)

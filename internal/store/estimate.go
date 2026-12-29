@@ -22,7 +22,7 @@ type Estimate struct {
 
 func Guess() Estimate { return Estimate{unknownDuration, "a guess"} }
 
-func (s *Store) Estimate(command []string, key string, power sql.Null[string]) (Estimate, error) {
+func (s *Store) Estimate(command []string, project, key string, power sql.Null[string]) (Estimate, error) {
 	runs, err := s.LatestSuccessful(estimateSearch)
 	if err != nil {
 		return Guess(), err
@@ -30,7 +30,7 @@ func (s *Store) Estimate(command []string, key string, power sql.Null[string]) (
 	options := shellquote.Join(dotnet.BuildOptions(command))
 	var same, similar []Run
 	for _, r := range runs {
-		if r.Key == key && r.BuildOptions() == options {
+		if r.ProjectFolder == project && r.Key == key && r.BuildOptions() == options {
 			same = append(same, r)
 		}
 		if sameVerb(r, command) {
