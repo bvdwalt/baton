@@ -67,6 +67,10 @@ The shortest run goes first. baton estimates the time from earlier runs of the s
 commands, and otherwise assumes 5 minutes. A command that joins the queue more than 20 minutes after a run with an
 estimate of 20 minutes cannot overtake it. If a baton is killed, the next one waits for the command it left behind.
 
+baton marks a run as stalled when for 5 minutes it uses almost no CPU time, starts no process and adds nothing to its
+dotnet build log. baton prints a warning in that run and in the runs that wait for it. It does not stop the run, because
+a run that waits for a download, a container or input looks the same. 'show' prints the longest quiet time of a run.
+
 No timing includes time in the queue. Runs count as the same command when only the dotnet options -p:, -bl, -v, -clp
 or -m differ. 'impact' lists runs with other -p: or -m options separately, and 'last time' leaves them out. baton keeps
 failed and interrupted runs but does not compare them. Load, power source and other queues change during the day, so

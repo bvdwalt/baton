@@ -20,13 +20,17 @@ import (
 )
 
 const (
-	actAsBaton = "BATON_TEST_MAIN"
-	patience   = 20 * time.Second
+	actAsBaton           = "BATON_TEST_MAIN"
+	stalledAfterVariable = "BATON_TEST_STALLED_AFTER"
+	patience             = 20 * time.Second
 )
 
 // The tests start this test binary as baton, so the race detector also sees what the commands do.
 func TestMain(m *testing.M) {
 	if os.Getenv(actAsBaton) != "" {
+		if limit, err := time.ParseDuration(os.Getenv(stalledAfterVariable)); err == nil {
+			stalledAfter, stallInterval = limit, limit/10
+		}
 		main()
 		return
 	}
@@ -117,7 +121,7 @@ func (s *sandbox) processes(listing string) {
 
 func (s *sandbox) realProcesses() {
 	s.t.Helper()
-	s.script("bin/ps", "#!/bin/sh\n/bin/ps \"$@\" | grep -v 'dotnet [a-z]'\n")
+	s.script("bin/ps", "#!/bin/sh\n/bin/ps \"$@\" | grep -vE 'dotnet [a-z]|node[mM]ode|VBCSCompiler'\n")
 }
 
 func (s *sandbox) power(source string) {

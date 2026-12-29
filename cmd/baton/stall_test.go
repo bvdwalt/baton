@@ -1,0 +1,87 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/bvdwalt/baton/internal/process"
+	"github.com/bvdwalt/baton/internal/queue"
+)
+
+func TestStalledRunIsMarkedUntilItMakesProgress(t *testing.T) {
+	s := newSandbox(t)
+	s.realProcesses()
+	// ps on Linux counts CPU time in whole seconds, so a busy command can look idle for one second.
+	const limit = 3 * time.Second
+	s.vars = append(s.vars, stalledAfterVariable+"="+limit.String())
+	gate := filepath.Join(s.repo, "gate")
+	check(t, syscall.Mkfifo(gate, 0o600))
+
+	stuck := s.start("sh", "-c", "read line < gate; while [ ! -e done ]; do :; done")
+	s.awaitState(stuck, queue.Running)
+	waiting := s.start("true")
+	s.eventually("the queue shows the stalled run", func() bool {
+		return strings.Contains(s.baton("queue").stdout, "stalled ")
+	})
+	s.eventually("the waiting run says so", func() bool { return strings.Contains(waiting.stderr(), "no progress") })
+	contains(t, waiting.stderr(), s.repo)
+	contains(t, stuck.stderr(), "no progress for ")
+
+	check(t, os.WriteFile(gate, []byte("go\n"), 0o600))
+	s.awaitState(stuck, queue.Running)
+	time.Sleep(limit + limit/2)
+	lacks(t, s.baton("queue").stdout, "stalled")
+	s.script("repo/done", "")
+	equal(t, "exit code", stuck.wait(), 0)
+	equal(t, "exit code", waiting.wait(), 0)
+	equal(t, "warnings", strings.Count(stuck.stderr(), "no progress"), 1)
+
+	if quiet := s.runs()[0].LongestQuiet; !quiet.Valid || quiet.V < limit {
+		t.Errorf("saved quiet time: %+v", quiet)
+	}
+	lacks(t, s.baton("show", "1").stdout, "quiet     -")
+}
+
+func TestStartingShortCommandsIsProgress(t *testing.T) {
+	now := time.Now()
+	p := startProgress(now)
+	for pid := range 5 {
+		now = now.Add(time.Minute)
+		if quiet := p.check(now, process.CPUTimes{100 + pid: 50 * time.Millisecond}, 0); quiet > 0 {
+			t.Errorf("command %d: quiet for %v", pid, quiet)
+		}
+	}
+}
+
+func TestProgress(t *testing.T) {
+	const interval = 30 * time.Second
+	const tooLittle = time.Duration(quietShare * float64(interval) / 2)
+	now := time.Now()
+	p := startProgress(now)
+	var cpu time.Duration
+	size := int64(0)
+	for i, step := range []struct {
+		cpu   time.Duration
+		log   int64
+		quiet time.Duration
+	}{
+		{cpu: time.Second, quiet: 0},
+		{cpu: tooLittle, quiet: interval},
+		{quiet: 2 * interval},
+		{log: 10, quiet: 0},
+		{quiet: interval},
+		{cpu: time.Second, quiet: 0},
+	} {
+		now = now.Add(interval)
+		cpu += step.cpu
+		size += step.log
+		if got := p.check(now, process.CPUTimes{1: cpu}, size); got != step.quiet {
+			t.Errorf("step %d: quiet for %v, want %v", i, got, step.quiet)
+		}
+	}
+	equal(t, "longest quiet time", p.longest, 2*interval)
+}

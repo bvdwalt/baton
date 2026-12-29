@@ -363,6 +363,7 @@ func details(r store.Run) []detail {
 		{"result", resultText(r)},
 		{"took", duration(r.Took)},
 		{"tests", testTime(r)},
+		{"quiet", orUnknown(duration(r.LongestQuiet.V), r.LongestQuiet.Valid)},
 		{"waited", duration(r.Waited)},
 		{"load", loadText(r)},
 		{"power", powerText(r)},
@@ -525,7 +526,11 @@ func printQueue(out io.Writer, tickets []queue.Ticket, now time.Time) error {
 		if t.State == queue.Leftover && len(t.Started) > 0 {
 			pid = t.Started[0].PID
 		}
-		rows = append(rows, []string{strconv.Itoa(pid), string(t.State), string(t.Lane), duration(now.Sub(t.Since)),
+		state := string(t.State)
+		if t.State == queue.Stalled {
+			state += " " + duration(now.Sub(t.QuietSince))
+		}
+		rows = append(rows, []string{strconv.Itoa(pid), state, string(t.Lane), duration(now.Sub(t.Since)),
 			fmt.Sprintf("~%s (%s)", duration(t.Expected), t.Source), starts, first(t.Command, shownQueuedLine), t.Folder})
 	}
 	return table(out, rows, "PID", "FOR", "STARTS IN")

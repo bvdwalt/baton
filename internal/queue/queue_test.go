@@ -116,8 +116,10 @@ func TestBothRunsKnowThatTheyOverlapped(t *testing.T) {
 	web := join(t, q, NPM, "web", noon, time.Minute)
 	expectBlockers(t, build)
 	must(t, build.Run())
+	must(t, build.Stall(noon))
 	expectBlockers(t, web)
 	must(t, web.Run())
+	must(t, build.Resume())
 	if busy := leave(t, web); !slices.Equal(busy, []Lane{Dotnet}) {
 		t.Errorf("web: got %v", busy)
 	}

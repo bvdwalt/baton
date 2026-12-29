@@ -164,7 +164,8 @@ func (r request) execute() (err error) {
 		if setup == "" {
 			continue
 		}
-		result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), "/bin/sh", []string{"sh", "-c", setup}, signals)
+		result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), "/bin/sh",
+			[]string{"sh", "-c", setup}, signals, func(int) {})
 		if err != nil {
 			return err
 		}
@@ -198,13 +199,15 @@ func (r request) execute() (err error) {
 	if err := place.Run(); err != nil {
 		return err
 	}
+	stalls := newStallWatch(place, r.lane, log, folder)
 	begin := time.Now()
 	result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), path,
-		dotnet.WithPerformanceLog(r.command, log), signals)
+		dotnet.WithPerformanceLog(r.command, log), signals, stalls.start)
+	saved.Took = time.Since(begin)
+	saved.LongestQuiet = stalls.stop()
 	if err != nil {
 		return err
 	}
-	saved.Took = time.Since(begin)
 	saved.ExitCode, saved.Interrupted, saved.CPU = result.ExitCode, result.Interrupted, result.CPU
 	saved.PowerEnd = power.Source()
 	busy, err := leave()
@@ -225,7 +228,8 @@ func (r request) execute() (err error) {
 	return nil
 }
 
-func launch(place *queue.Place, env []string, path string, args []string, signals <-chan os.Signal) (process.Result, error) {
+func launch(place *queue.Place, env []string, path string, args []string, signals <-chan os.Signal,
+	started func(pid int)) (process.Result, error) {
 	cmd := &exec.Cmd{Path: path, Args: args, Env: env, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	return process.Run(cmd, signals, func(pid int) {
 		id, err := process.Identify(pid)
@@ -235,6 +239,7 @@ func launch(place *queue.Place, env []string, path string, args []string, signal
 		if err != nil {
 			say("could not save which command to wait for if baton is killed: %v", err)
 		}
+		started(pid)
 	})
 }
 
@@ -270,6 +275,12 @@ func waitForTurn(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) 
 		} else {
 			announce("turn", "waiting for %s (in %s); %d more in front, see 'baton queue'",
 				first.Command, first.Folder, len(blockers)-1)
+		}
+		for _, other := range blockers {
+			if other.State == queue.Stalled {
+				announce(fmt.Sprint("stalled ", other.PID), "no progress for %s in %s. %s",
+					duration(time.Since(other.QuietSince)), other.Command, stalledAdvice(other.PID, other.Folder))
+			}
 		}
 		if err := pause(turnInterval); err != nil {
 			return err
