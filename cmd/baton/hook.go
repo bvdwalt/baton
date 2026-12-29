@@ -53,7 +53,7 @@ var (
 	assignment = regexp.MustCompile(`^\w+\+?=`)
 	runsString = regexp.MustCompile(`^-[a-z]*c$`)
 
-	shellKeywords = []string{"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"}
+	shellKeywords = []string{"if", "then", "elif", "else", "while", "until", "do", "!", "{"}
 	shells        = []string{"bash", "sh", "zsh", "dash", "fish"}
 	helpOptions   = []string{"--help", "-h", "-?"}
 	wrappers      = []string{
@@ -81,6 +81,11 @@ func inspectCommand(words []string) (verb string, found bool) {
 
 	name, args := filepath.Base(words[0]), words[1:]
 	switch {
+	case name == "time":
+		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+			args = args[1:]
+		}
+		return inspectCommand(args)
 	case name == "command" && len(args) > 0 && slices.Contains(commandLookup, args[0]):
 		return "", false
 	case slices.Contains(wrappers, name):

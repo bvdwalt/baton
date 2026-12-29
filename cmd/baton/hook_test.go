@@ -50,6 +50,46 @@ func TestUnqueuedBuild(t *testing.T) {
 	}
 }
 
+func TestUnqueuedBuildAroundSubstitutions(t *testing.T) {
+	heredoc := func(body, after string) string {
+		return "gh pr create --body \"$(cat <<'EOF'\n" + body + "\nEOF\n)\"" + after
+	}
+	for line, want := range map[string]string{
+		heredoc("1) run `dotnet build` first", ""):          "",
+		heredoc("run `dotnet build` (or test) first", ""):   "",
+		heredoc("don't stop", " && dotnet build"):           "build",
+		heredoc("1) don't stop :)", " && dotnet build"):     "build",
+		"echo $(cat <<EOF\n1) x\nEOF\ndotnet test) done":    "test",
+		`echo "$(echo "$(dotnet pack)")"`:                   "pack",
+		`echo $( (cd x; ls) ; dotnet build)`:                "build",
+		`echo $( (cd x; ls) ) dotnet build`:                 "",
+		`x=$(ls) dotnet build`:                              "build",
+		"echo $((1 << 2))\ndotnet build":                    "build",
+		"echo $(ls # it's a comment\n) && dotnet build":     "build",
+		`echo "$(echo ')')" 'dotnet build' && dotnet clean`: "clean",
+		`echo $(unfinished && dotnet build`:                 "build",
+	} {
+		if got, _ := unqueuedBuild(line); got != want {
+			t.Errorf("%q: got %q, want %q", line, got, want)
+		}
+	}
+}
+
+func TestUnqueuedBuildAfterTime(t *testing.T) {
+	for line, want := range map[string]string{
+		`time dotnet build`:             "build",
+		`time -p dotnet build`:          "build",
+		`/usr/bin/time -l dotnet build`: "build",
+		`time -p baton dotnet build`:    "",
+		`time grep "dotnet build" f`:    "",
+		`time -p`:                       "",
+	} {
+		if got, _ := unqueuedBuild(line); got != want {
+			t.Errorf("%q: got %q, want %q", line, got, want)
+		}
+	}
+}
+
 func TestHookOutput(t *testing.T) {
 	run := func(tool, command string) string {
 		t.Helper()
