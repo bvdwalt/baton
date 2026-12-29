@@ -61,3 +61,13 @@ It does not see dotnet inside scripts or `just` recipes.
 ```bash
 just check      # formatting, linter, and tests with the race detector
 ```
+
+## Background
+
+baton started as `dn`, a Python script that ran one dotnet command at a time. Several coding sessions on one Mac were
+starting builds at once, and the builds slowed each other down. The script also saved timings, to show which speed-ups
+helped.
+
+The Go version can queue any command, so it needed a name that was not about dotnet. In a relay race only the runner
+who holds the baton runs. `dn` still works as a short form of `baton dotnet`, and baton can read the history that the
+script saved.
