@@ -508,6 +508,7 @@ func printQueue(out io.Writer, tickets []queue.Ticket, now time.Time) error {
 	}
 	rows := [][]string{{"PID", "STATE", "QUEUE", "FOR", "EXPECTED", "STARTS IN", "COMMAND", "FOLDER"}}
 	ends := make([]time.Duration, len(tickets))
+	late := make([]bool, len(tickets))
 	for i, t := range tickets {
 		starts := unknown
 		if t.State == queue.Waiting {
@@ -515,12 +516,17 @@ func printQueue(out io.Writer, tickets []queue.Ticket, now time.Time) error {
 			for j, earlier := range tickets[:i] {
 				if t.Lane.Conflicts(earlier.Lane) {
 					startsIn = max(startsIn, ends[j])
+					late[i] = late[i] || late[j]
 				}
 			}
 			starts = "~" + duration(startsIn)
+			if late[i] {
+				starts = "unknown"
+			}
 			ends[i] = startsIn + t.Expected
 		} else {
-			ends[i] = max(0, t.Expected-now.Sub(t.Since))
+			ends[i] = t.Expected - now.Sub(t.Since)
+			late[i] = ends[i] < 0
 		}
 		pid := t.PID
 		if t.State == queue.Leftover && len(t.Started) > 0 {
