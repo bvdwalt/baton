@@ -200,15 +200,14 @@ func (r request) execute() (err error) {
 		return err
 	}
 	stalls := newStallWatch(place, r.lane, log, folder)
-	begin := time.Now()
 	result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), path,
 		dotnet.WithPerformanceLog(r.command, log), signals, stalls.start)
-	saved.Took = time.Since(begin)
 	saved.LongestQuiet = stalls.stop()
 	if err != nil {
 		return err
 	}
-	saved.ExitCode, saved.Interrupted, saved.CPU = result.ExitCode, result.Interrupted, result.CPU
+	saved.ExitCode, saved.Interrupted = result.ExitCode, result.Interrupted
+	saved.Took, saved.CPU = result.Took, result.CPU
 	saved.PowerEnd = power.Source()
 	busy, err := leave()
 	if err != nil {

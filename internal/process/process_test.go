@@ -43,10 +43,35 @@ func TestRunReportsExitCodesAndSignals(t *testing.T) {
 		"kill -KILL $$": {ExitCode: 137, Interrupted: true},
 	} {
 		got, err := Run(exec.Command("sh", "-c", script), nil, func(int) {})
-		got.CPU = 0
+		got.Took, got.CPU = 0, 0
 		if err != nil || got != want {
 			t.Errorf("%s: got %+v, %v, want %+v", script, got, err, want)
 		}
+	}
+}
+
+func TestRunSeesASignalThatArrivesAfterTheCommandEnded(t *testing.T) {
+	signals := make(chan os.Signal, 1)
+	got, err := Run(exec.Command("true"), signals, func(pid int) {
+		go func() {
+			for syscall.Kill(pid, 0) == nil {
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(10 * time.Millisecond)
+			signals <- syscall.SIGINT
+		}()
+	})
+	if err != nil || got.ExitCode != 130 || !got.Interrupted {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+func TestRunDoesNotCountTheWaitForALateSignal(t *testing.T) {
+	begin := time.Now()
+	got, err := Run(exec.Command("true"), nil, func(int) {})
+	total := time.Since(begin)
+	if err != nil || got.Took <= 0 || total-got.Took < lateSignalLimit {
+		t.Errorf("took %v of %v, %v", got.Took, total, err)
 	}
 }
 
