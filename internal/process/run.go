@@ -1,6 +1,8 @@
 package process
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -51,13 +53,10 @@ func Run(cmd *exec.Cmd, signals <-chan os.Signal, started func(pid int)) (Result
 		return Result{}, err
 	}
 	started(cmd.Process.Pid)
-	ended := make(chan struct{})
-	go func() {
-		// The exit status is read from ProcessState below.
-		_ = cmd.Wait()
-		close(ended)
-	}()
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
 
+	var waitErr error
 	var received []os.Signal
 	var signalled []int
 	for running := true; running; {
@@ -65,7 +64,7 @@ func Run(cmd *exec.Cmd, signals <-chan os.Signal, started func(pid int)) (Result
 		case s := <-signals:
 			received = append(received, s)
 			signalled = append(signalled, passOn(s, cmd.Process.Pid)...)
-		case <-ended:
+		case waitErr = <-ended:
 			running = false
 		}
 	}
@@ -79,6 +78,9 @@ func Run(cmd *exec.Cmd, signals <-chan os.Signal, started func(pid int)) (Result
 	}
 	waitUntilGone(slices.DeleteFunc(signalled, func(pid int) bool { return pid == cmd.Process.Pid }), stopLimit)
 
+	if _, exited := errors.AsType[*exec.ExitError](waitErr); waitErr != nil && !exited {
+		return Result{}, fmt.Errorf("cannot wait for the command: %w", waitErr)
+	}
 	result := resultOf(cmd.ProcessState)
 	result.Took = took
 	if len(received) > 0 {
