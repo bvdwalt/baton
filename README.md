@@ -61,3 +61,12 @@ It does not see dotnet inside scripts or `just` recipes.
 ```bash
 just check      # formatting, linter, and tests with the race detector
 ```
+
+## Background
+
+baton replaces `dn`, a Python script that ran one dotnet command at a time and saved how long each one took. Several
+Claude Code sessions on one Mac had started builds at the same time, and the builds slowed each other down.
+
+`dn` had one queue, for dotnet and for commands that call dotnet. baton has a queue for dotnet, one for npm, and runs
+every other command alone. The name comes from relay races, where only the runner who holds the baton runs. baton can
+read the `runs.db` file that `dn` saved.
