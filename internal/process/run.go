@@ -14,11 +14,14 @@ import (
 const (
 	signalExitBase = 128
 	stopLimit      = 10 * time.Second
+	// Ctrl-C can end the command a few milliseconds before Go delivers the same signal here.
+	lateSignalLimit = 100 * time.Millisecond
 )
 
 type Result struct {
 	ExitCode    int
 	Interrupted bool
+	Took        time.Duration
 	CPU         time.Duration
 }
 
@@ -43,6 +46,7 @@ func Run(cmd *exec.Cmd, signals <-chan os.Signal, started func(pid int)) (Result
 		return InterruptedBy(s), nil
 	default:
 	}
+	begin := time.Now()
 	if err := cmd.Start(); err != nil {
 		return Result{}, err
 	}
@@ -65,18 +69,22 @@ func Run(cmd *exec.Cmd, signals <-chan os.Signal, started func(pid int)) (Result
 			running = false
 		}
 	}
-	select {
-	case s := <-signals:
-		received = append(received, s)
-	default:
+	took := time.Since(begin)
+	if len(received) == 0 {
+		select {
+		case s := <-signals:
+			received = append(received, s)
+		case <-time.After(lateSignalLimit):
+		}
 	}
 	waitUntilGone(slices.DeleteFunc(signalled, func(pid int) bool { return pid == cmd.Process.Pid }), stopLimit)
 
 	result := resultOf(cmd.ProcessState)
+	result.Took = took
 	if len(received) > 0 {
 		// dotnet exits with 0 when it is interrupted, so its own exit code cannot be trusted.
 		stopped := InterruptedBy(received[0])
-		stopped.CPU = result.CPU
+		stopped.Took, stopped.CPU = result.Took, result.CPU
 		return stopped, nil
 	}
 	return result, nil
