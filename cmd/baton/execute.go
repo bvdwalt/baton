@@ -41,7 +41,7 @@ type request struct {
 	comparison sql.Null[string]
 }
 
-func runWithoutQueue(command []string, lane queue.Lane) (replaced bool, err error) {
+func (o options) runWithoutQueue(command []string, lane queue.Lane) (replaced bool, err error) {
 	active, nested := os.LookupEnv(activeLaneVariable)
 	switch {
 	case dotnet.SkipsQueue(command):
@@ -51,6 +51,10 @@ func runWithoutQueue(command []string, lane queue.Lane) (replaced bool, err erro
 		// Waiting could block forever: a run in the other lane may be waiting for this one.
 		return false, fmt.Errorf("this runs inside the queue %q but needs %q: start the outer command with --queue %s",
 			active, lane, queue.Alone)
+	}
+	if o.label.Valid || o.before != "" || o.rounds > 1 || len(o.variants) > 0 {
+		return false, usageError("a run that skips the queue takes no --try, --times, --before, --a or --b: " +
+			"'dotnet run', 'dotnet watch' and commands inside another baton run skip it")
 	}
 	env, err := environment(lane)
 	if err != nil {

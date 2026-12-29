@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -160,6 +161,32 @@ func TestNestedRuns(t *testing.T) {
 	contains(t, refused.stderr, `inside the queue "npm" but needs "dotnet"`)
 	equal(t, "exit code", refused.code, 1)
 	equal(t, "in a queue that covers it", s.baton("--queue", "alone", "npm", "dotnet", "build").code, 0)
+}
+
+func TestRunsThatSkipTheQueueRefuseOptionsTheyWouldIgnore(t *testing.T) {
+	s := newSandbox(t)
+	outside := s.vars
+	for _, given := range [][]string{
+		{"--try", "x"}, {"--times", "2"}, {"--before", "true"}, {"--a", "x=", "--b", "y="},
+	} {
+		for _, c := range []struct {
+			vars    []string
+			command []string
+		}{
+			{append(slices.Clone(outside), activeLaneVariable+"=alone"), []string{"echo", "ran"}},
+			{outside, []string{"dotnet", "run"}},
+			{outside, []string{"dotnet", "watch"}},
+		} {
+			s.vars = c.vars
+			args := slices.Concat(given, c.command)
+			r := s.baton(args...)
+			equal(t, strings.Join(args, " "), r.code, usageExit)
+			equal(t, "output", r.stdout, "")
+			contains(t, r.stderr, "takes no --try, --times, --before, --a or --b")
+		}
+	}
+	s.vars = outside
+	contains(t, s.baton("--queue", "dotnet", "dotnet", "run").stdout, "fake 99.0 run")
 }
 
 func TestSDKFromGlobalJSON(t *testing.T) {
