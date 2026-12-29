@@ -86,10 +86,10 @@ two batches made at different times. baton marks runs as not comparable when the
 was busy.
 
 baton also waits for dotnet commands started without it, but those do not wait for baton. 'dotnet run' and 'dotnet
-watch' skip the queue, because they can keep running for hours. A command inside another baton run also skips it. baton
-does not save these runs and refuses --try, --times, --before, --a and --b for them. Start other commands that keep
-running, such as 'npm run dev', without baton. baton does not notice the builds of 'dotnet watch'. It uses the SDK that
-global.json asks for.
+watch' skip the queue, because they can keep running for hours. A command inside another baton run also skips it, until
+that run ends. baton does not save these runs and refuses --try, --times, --before, --a and --b for them. Start other
+commands that keep running, such as 'npm run dev', without baton. baton does not notice the builds of 'dotnet watch'. It
+uses the SDK that global.json asks for.
 
 Called as 'dn', baton adds 'dotnet' in front: 'dn build X'. Use 'dn -- just build' for another command.
 Data is in ~/.local/state/baton (override with BATON_HOME).

@@ -57,7 +57,10 @@ func (t Ticket) hasTurn() bool { return t.State != Waiting }
 type Queue struct{ folder string }
 
 func Open(home string) (*Queue, error) {
-	folder := filepath.Join(home, "queue")
+	folder, err := filepath.Abs(filepath.Join(home, "queue"))
+	if err != nil {
+		return nil, fmt.Errorf("open queue: %w", err)
+	}
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return nil, fmt.Errorf("open queue: %w", err)
 	}
@@ -85,6 +88,19 @@ func (q *Queue) Join(t Ticket) (place *Place, err error) {
 		return nil, fmt.Errorf("join queue: %w", err)
 	}
 	return place, nil
+}
+
+func (p *Place) TicketPath() string { return p.file.Name() }
+
+// HasTurn is also true for a command that outlived its killed baton, because the next run waits for that command.
+func HasTurn(ticketPath string) (has bool, err error) {
+	q := &Queue{filepath.Dir(ticketPath)}
+	err = q.locked(func() error {
+		all, err := q.tickets()
+		has = slices.ContainsFunc(all, func(f found) bool { return f.path == ticketPath && f.hasTurn() })
+		return err
+	})
+	return has, err
 }
 
 // TryTurn reports what is in the way when it is not this run's turn yet.
