@@ -12,7 +12,7 @@ import (
 )
 
 // An idle dotnet build still uses a little CPU time, so a run below this share of one core counts as quiet.
-const quietShare = 0.01
+const quietShare = 0.03
 
 var (
 	stalledAfter  = 5 * time.Minute

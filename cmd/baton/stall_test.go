@@ -57,6 +57,16 @@ func TestStartingShortCommandsIsProgress(t *testing.T) {
 	}
 }
 
+func TestIdleDotnetIsQuiet(t *testing.T) {
+	// A dotnet test that only slept used up to 1.2% of a core.
+	const used = 360 * time.Millisecond
+	begin := time.Now()
+	p := startProgress(begin)
+	p.check(begin.Add(30*time.Second), process.CPUTimes{1: time.Minute}, 0)
+	quiet := p.check(begin.Add(time.Minute), process.CPUTimes{1: time.Minute + used}, 0)
+	equal(t, "quiet time", quiet, 30*time.Second)
+}
+
 func TestProgress(t *testing.T) {
 	const interval = 30 * time.Second
 	const tooLittle = time.Duration(quietShare * float64(interval) / 2)
