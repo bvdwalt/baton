@@ -29,7 +29,7 @@ const (
 func TestMain(m *testing.M) {
 	if os.Getenv(actAsBaton) != "" {
 		if limit, err := time.ParseDuration(os.Getenv(stalledAfterVariable)); err == nil {
-			stalledAfter, stallInterval = limit, limit/10
+			stalledAfter, measureInterval = limit, limit/10
 		}
 		main()
 		return

@@ -71,6 +71,13 @@ baton marks a run as stalled when for 5 minutes it uses almost no CPU time, star
 dotnet build log. baton prints a warning in that run and in the runs that wait for it. It does not stop the run, because
 a run that waits for a download, a container or input looks the same. 'show' prints the longest quiet time of a run.
 
+baton measures at the start, every 10 seconds and at the end how many cores the processes outside the run keep busy.
+'history' shows the average as OTHERS. 'show' adds the peak, the busiest programs, and the highest load and swap use. A
+run in which the others used 2 cores or more says so when it ends. Programs that start and end between two measurements
+are missed, and so are those that start after the last 10-second one. A run under 10 seconds therefore counts only the
+programs that already ran. Containers that a run starts count as others, and every dotnet build server counts as part of
+the run.
+
 No timing includes time in the queue. Each project has its own history, which all worktrees of a git repo share. Runs in
 a project count as the same command when only the dotnet options -p:, -bl, -v, -clp or -m differ. 'impact' lists runs
 with other -p: or -m options separately, and 'last time' leaves them out. baton keeps failed and interrupted runs but

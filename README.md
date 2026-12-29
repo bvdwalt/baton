@@ -31,6 +31,9 @@ does not start something from a different queue. Start dev servers and other com
 baton prints a warning when a run makes no progress for 5 minutes, and `baton queue` shows the run as stalled. baton
 does not stop it. `baton --help` explains what counts as progress.
 
+baton also measures how many cores other processes keep busy during a run. `baton history` shows the average, and
+`baton show ID` lists the busiest programs, so you can see what slowed a run down.
+
 ## Install
 
 You need Go and [just](https://github.com/casey/just).
