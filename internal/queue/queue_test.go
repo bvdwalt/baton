@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bvdwalt/baton/internal/process"
+	"github.com/jigsmiths/baton/internal/process"
 )
 
 var noon = time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)

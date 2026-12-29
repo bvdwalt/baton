@@ -1,4 +1,4 @@
-module github.com/bvdwalt/baton
+module github.com/jigsmiths/baton
 
 go 1.26.0
 

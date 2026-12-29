@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bvdwalt/baton/internal/queue"
+	"github.com/jigsmiths/baton/internal/queue"
 )
 
 func TestOutputExitCodeAndMetrics(t *testing.T) {

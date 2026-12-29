@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bvdwalt/baton/internal/db"
-	"github.com/bvdwalt/baton/internal/dotnet"
+	"github.com/jigsmiths/baton/internal/db"
+	"github.com/jigsmiths/baton/internal/dotnet"
 )
 
 func text(s string) sql.Null[string] { return sql.Null[string]{V: s, Valid: true} }

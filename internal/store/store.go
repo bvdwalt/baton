@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bvdwalt/baton/internal/dotnet"
-	"github.com/bvdwalt/baton/internal/shellquote"
+	"github.com/jigsmiths/baton/internal/dotnet"
+	"github.com/jigsmiths/baton/internal/shellquote"
 )
 
 const startedLayout = time.DateTime
