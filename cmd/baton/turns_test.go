@@ -139,21 +139,31 @@ func TestEstimatePrefersTheSamePowerSource(t *testing.T) {
 }
 
 func TestPrintQueueEstimatesPerQueue(t *testing.T) {
-	now := time.Now()
-	ticket := func(state queue.State, lane queue.Lane, command string) queue.Ticket {
-		return queue.Ticket{State: state, Lane: lane, Command: command, Since: now, Expected: time.Minute, Source: "x"}
-	}
-	var out strings.Builder
-	check(t, printQueue(&out, []queue.Ticket{
-		ticket(queue.Running, queue.Dotnet, "a"), ticket(queue.Waiting, queue.Dotnet, "b"),
-		ticket(queue.Waiting, queue.NPM, "c"), ticket(queue.Waiting, queue.Alone, "d"),
-	}, now))
-	var starts []string
-	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n")[1:] {
-		fields := strings.Fields(line)
-		starts = append(starts, fmt.Sprint(fields[7], " ", fields[6]))
-	}
-	if want := []string{"a -", "b ~1m00s", "c ~0.0s", "d ~2m00s"}; !slices.Equal(starts, want) {
-		t.Errorf("got %q, want %q in:\n%s", starts, want, out.String())
+	for _, c := range []struct {
+		runningFor time.Duration
+		want       []string
+	}{
+		{0, []string{"a -", "b ~1m00s", "c ~0.0s", "d ~2m00s"}},
+		{2 * time.Minute, []string{"a -", "b unknown", "c ~0.0s", "d unknown"}},
+	} {
+		now := time.Now()
+		ticket := func(state queue.State, lane queue.Lane, command string) queue.Ticket {
+			return queue.Ticket{State: state, Lane: lane, Command: command, Since: now, Expected: time.Minute, Source: "x"}
+		}
+		running := ticket(queue.Running, queue.Dotnet, "a")
+		running.Since = now.Add(-c.runningFor)
+		var out strings.Builder
+		check(t, printQueue(&out, []queue.Ticket{
+			running, ticket(queue.Waiting, queue.Dotnet, "b"),
+			ticket(queue.Waiting, queue.NPM, "c"), ticket(queue.Waiting, queue.Alone, "d"),
+		}, now))
+		var starts []string
+		for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n")[1:] {
+			fields := strings.Fields(line)
+			starts = append(starts, fmt.Sprint(fields[7], " ", fields[6]))
+		}
+		if !slices.Equal(starts, c.want) {
+			t.Errorf("running for %v: got %q, want %q in:\n%s", c.runningFor, starts, c.want, out.String())
+		}
 	}
 }
