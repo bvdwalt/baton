@@ -121,6 +121,7 @@ func (r request) execute() (err error) {
 		return err
 	}
 	repo := checkout(folder)
+	project := projectFolder(repo)
 	key := comparisonKey(r.command, r.before, folder, repo)
 	stateFolder, err := home()
 	if err != nil {
@@ -131,7 +132,7 @@ func (r request) execute() (err error) {
 		return err
 	}
 
-	expected := estimate(r.command, key)
+	expected := estimate(r.command, project, key)
 	joined := time.Now()
 	place, err := q.Join(queue.Ticket{
 		PID: os.Getpid(), State: queue.Waiting, Lane: r.lane, Command: shellquote.Join(r.command), Folder: folder,
@@ -192,8 +193,8 @@ func (r request) execute() (err error) {
 
 	saved := store.Run{
 		Started: store.FormatStarted(time.Now()), Key: key, Command: shellquote.Join(r.command), Label: r.label,
-		Repo: repo, Branch: git("branch", "--show-current"), SHA: git("rev-parse", "--short", "HEAD"),
-		Dirty: changedFiles(), Waited: waited, Load: load(),
+		Repo: repo, ProjectFolder: project, Branch: git("branch", "--show-current"),
+		SHA: git("rev-parse", "--short", "HEAD"), Dirty: changedFiles(), Waited: waited, Load: load(),
 		Power: power.Source(), Comparison: r.comparison, Queue: sql.Null[string]{V: string(r.lane), Valid: true},
 	}
 	if err := place.Run(); err != nil {
@@ -335,6 +336,15 @@ func checkout(folder string) string {
 	return folder
 }
 
+// Worktrees of a repo share one git common directory.
+func projectFolder(repo string) string {
+	shared := git("rev-parse", "--path-format=absolute", "--git-common-dir")
+	if shared == "" {
+		return repo
+	}
+	return strings.TrimSuffix(shared, "/.git")
+}
+
 func comparisonKey(command []string, before, folder, repo string) string {
 	key := shellquote.Join(dotnet.WithoutTuning(command))
 	if before != "" {
@@ -351,10 +361,10 @@ func comparisonKey(command []string, before, folder, repo string) string {
 	return key
 }
 
-func estimate(command []string, key string) store.Estimate {
+func estimate(command []string, project, key string) store.Estimate {
 	expected := store.Guess()
 	err := withStore(func(s *store.Store) (err error) {
-		expected, err = s.Estimate(command, key, power.Source())
+		expected, err = s.Estimate(command, project, key, power.Source())
 		return err
 	})
 	if err != nil {

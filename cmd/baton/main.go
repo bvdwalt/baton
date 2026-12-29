@@ -71,11 +71,12 @@ baton marks a run as stalled when for 5 minutes it uses almost no CPU time, star
 dotnet build log. baton prints a warning in that run and in the runs that wait for it. It does not stop the run, because
 a run that waits for a download, a container or input looks the same. 'show' prints the longest quiet time of a run.
 
-No timing includes time in the queue. Runs count as the same command when only the dotnet options -p:, -bl, -v, -clp
-or -m differ. 'impact' lists runs with other -p: or -m options separately, and 'last time' leaves them out. baton keeps
-failed and interrupted runs but does not compare them. Load, power source and other queues change during the day, so
-trust an --a/--b comparison over two batches made at different times. baton marks runs as not comparable when their
-power source differs or another queue was busy.
+No timing includes time in the queue. Each project has its own history, which all worktrees of a git repo share. Runs in
+a project count as the same command when only the dotnet options -p:, -bl, -v, -clp or -m differ. 'impact' lists runs
+with other -p: or -m options separately, and 'last time' leaves them out. baton keeps failed and interrupted runs but
+does not compare them. Load, power source and other queues change during the day, so trust an --a/--b comparison over
+two batches made at different times. baton marks runs as not comparable when their power source differs or another queue
+was busy.
 
 baton also waits for dotnet commands started without it, but those do not wait for baton. 'dotnet run' and 'dotnet
 watch' skip the queue, because they can keep running for hours. Start other commands that keep running, such as

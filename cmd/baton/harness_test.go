@@ -272,8 +272,8 @@ func (s *sandbox) earlierRun(command string, took time.Duration) {
 func (s *sandbox) earlierRunOn(power, command string, took time.Duration) {
 	s.t.Helper()
 	s.history(func(h *store.Store) {
-		_, err := h.Save(store.Run{Key: command, Command: command, Took: took, Waited: time.Hour,
-			Power: sql.Null[string]{V: power, Valid: true}}, nil)
+		_, err := h.Save(store.Run{ProjectFolder: s.repo, Key: command, Command: command, Took: took,
+			Waited: time.Hour, Power: sql.Null[string]{V: power, Valid: true}}, nil)
 		check(s.t, err)
 	})
 }

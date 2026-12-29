@@ -150,7 +150,7 @@ func history(out io.Writer, s *store.Store, args []string) error {
 	} else {
 		var r store.Run
 		if r, err = s.Find(ids[0]); err == nil {
-			runs, err = s.WithKey(r.Key)
+			runs, err = s.WithKey(r.ProjectFolder, r.Key)
 		}
 	}
 	if err != nil {
@@ -201,7 +201,7 @@ func labelText(r store.Run) string {
 func byCommand(runs []store.Run) *attempts {
 	var commands attempts
 	for _, r := range runs {
-		commands.update(r.Key, func(same []store.Run) []store.Run { return append(same, r) })
+		commands.update(r.Key+"  (in "+r.ProjectFolder+")", func(same []store.Run) []store.Run { return append(same, r) })
 	}
 	return &commands
 }
@@ -216,7 +216,7 @@ func impact(out io.Writer, s *store.Store, args []string) error {
 		if err != nil {
 			return err
 		}
-		runs, err := s.WithKey(r.Key)
+		runs, err := s.WithKey(r.ProjectFolder, r.Key)
 		if err != nil {
 			return err
 		}
@@ -235,13 +235,13 @@ func impact(out io.Writer, s *store.Store, args []string) error {
 	}
 	shown := 0
 	commands := byCommand(runs)
-	for _, key := range commands.names {
-		variants := byVariant(commands.values[key])
+	for _, command := range commands.names {
+		variants := byVariant(commands.values[command])
 		if len(variants.names) < 2 {
 			continue
 		}
 		shown++
-		if err := printImpact(out, key, variants); err != nil {
+		if err := printImpact(out, command, variants); err != nil {
 			return err
 		}
 	}
@@ -263,8 +263,8 @@ func comparisonImpact(out io.Writer, s *store.Store, comparison string) error {
 	return printImpact(out, runs[0].Key, byVariant(runs))
 }
 
-func printImpact(out io.Writer, key string, variants *attempts) error {
-	if _, err := fmt.Fprintf(out, "\n%s\n", key); err != nil {
+func printImpact(out io.Writer, heading string, variants *attempts) error {
+	if _, err := fmt.Fprintf(out, "\n%s\n", heading); err != nil {
 		return err
 	}
 	rows := [][]string{{"  TRIED", "RUNS", "MEDIAN", "RANGE", "TESTS", "COMPILED", "LOAD", "POWER", "AGAINST FIRST"}}

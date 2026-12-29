@@ -38,6 +38,8 @@ type Run struct {
 	Queue        sql.Null[string]
 	Busy         sql.Null[string]
 	LongestQuiet sql.Null[time.Duration]
+
+	ProjectFolder string
 }
 
 func FormatStarted(t time.Time) string { return t.Format(startedLayout) }
@@ -52,9 +54,13 @@ func (r Run) BuildOptions() string {
 	return shellquote.Join(dotnet.BuildOptions(command))
 }
 
-const columns = `id, started, key, command, label, repo, branch, sha, dirty, waited, seconds, test_seconds, cpu, load,
+const (
+	projectFolderOrRepo = `COALESCE(project_folder, repo)`
+
+	columns = `id, started, key, command, label, repo, branch, sha, dirty, waited, seconds, test_seconds, cpu, load,
 	exit_code, interrupted, projects, compiled, power, power_end, comparison, queue, busy,
-	longest_quiet`
+	longest_quiet, ` + projectFolderOrRepo
+)
 
 type Store struct{ db *sql.DB }
 
@@ -83,8 +89,8 @@ func (s *Store) LatestSuccessful(limit int) ([]Run, error) {
 	return s.query(`WHERE exit_code = 0 ORDER BY id DESC LIMIT ?`, limit)
 }
 
-func (s *Store) WithKey(key string) ([]Run, error) {
-	return s.query(`WHERE key = ? ORDER BY id DESC`, key)
+func (s *Store) WithKey(project, key string) ([]Run, error) {
+	return s.query(`WHERE `+projectFolderOrRepo+` = ? AND key = ? ORDER BY id DESC`, project, key)
 }
 
 func (s *Store) Successful() ([]Run, error) {
@@ -96,7 +102,8 @@ func (s *Store) Comparison(id string) ([]Run, error) {
 }
 
 func (s *Store) EarlierLike(r Run) ([]Run, error) {
-	runs, err := s.query(`WHERE exit_code = 0 AND key = ? AND id < ? ORDER BY id DESC`, r.Key, r.ID)
+	runs, err := s.query(`WHERE exit_code = 0 AND `+projectFolderOrRepo+` = ? AND key = ? AND id < ? ORDER BY id DESC`,
+		r.ProjectFolder, r.Key, r.ID)
 	options := r.BuildOptions()
 	return slices.DeleteFunc(runs, func(o Run) bool { return o.BuildOptions() != options }), err
 }
@@ -113,7 +120,7 @@ func (s *Store) query(where string, args ...any) (runs []Run, err error) {
 		var testing, quiet sql.Null[float64]
 		if err := rows.Scan(&r.ID, &r.Started, &r.Key, &r.Command, &r.Label, &r.Repo, &r.Branch, &r.SHA, &r.Dirty,
 			&waited, &took, &testing, &cpu, &r.Load, &r.ExitCode, &r.Interrupted, &r.Projects, &r.Compiled,
-			&r.Power, &r.PowerEnd, &r.Comparison, &r.Queue, &r.Busy, &quiet); err != nil {
+			&r.Power, &r.PowerEnd, &r.Comparison, &r.Queue, &r.Busy, &quiet, &r.ProjectFolder); err != nil {
 			return nil, err
 		}
 		r.Waited, r.Took, r.CPU = duration(waited), duration(took), duration(cpu)
@@ -137,10 +144,10 @@ func (s *Store) Save(r Run, slowest []dotnet.Target) (id int64, err error) {
 	quiet := sql.Null[float64]{V: r.LongestQuiet.V.Seconds(), Valid: r.LongestQuiet.Valid}
 	result, err := tx.Exec(`INSERT INTO runs (started, key, command, label, repo, branch, sha, dirty, waited, seconds,
 		test_seconds, cpu, load, exit_code, interrupted, projects, compiled, power, power_end, comparison, queue, busy,
-		longest_quiet) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		longest_quiet, project_folder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Started, r.Key, r.Command, r.Label, r.Repo, r.Branch, r.SHA, r.Dirty, r.Waited.Seconds(), r.Took.Seconds(),
 		testing, r.CPU.Seconds(), r.Load, r.ExitCode, r.Interrupted, r.Projects, r.Compiled, r.Power, r.PowerEnd,
-		r.Comparison, r.Queue, r.Busy, quiet)
+		r.Comparison, r.Queue, r.Busy, quiet, r.ProjectFolder)
 	if err != nil {
 		return 0, err
 	}
