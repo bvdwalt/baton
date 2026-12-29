@@ -36,7 +36,8 @@ func TestSaveFindAndDrop(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "new folder", "runs.db"))
 	want := Run{Started: "2026-01-02 03:04:05", Key: "k", Command: "dotnet build", Label: text("l"), Dirty: 2,
 		Waited: 90 * time.Second, Took: 1500 * time.Millisecond, ExitCode: 3, Interrupted: true, Compiled: 4,
-		Testing: sql.Null[time.Duration]{V: time.Second, Valid: true}, Power: text("mains"), Comparison: text("c")}
+		Testing: sql.Null[time.Duration]{V: time.Second, Valid: true}, Power: text("mains"), Comparison: text("c"),
+		LongestQuiet: sql.Null[time.Duration]{V: 90 * time.Second, Valid: true}}
 	want.ID = save(t, s, want, dotnet.Target{Name: "a", Took: time.Second, Calls: 1})
 	got, err := s.Find(want.ID)
 	if err != nil || got != want {

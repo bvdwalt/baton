@@ -28,6 +28,9 @@ baton --a "main=git checkout -q main" --b "mine=git checkout -q mine" dotnet bui
 The `dotnet` and `npm` queues run at the same time. `--queue NAME` picks another queue. Use it only for a command that
 does not start something from a different queue. Start dev servers and other commands that keep running without baton.
 
+baton prints a warning when a run makes no progress for 5 minutes, and `baton queue` shows the run as stalled. baton
+does not stop it. `baton --help` explains what counts as progress.
+
 ## Install
 
 You need Go and [just](https://github.com/casey/just).

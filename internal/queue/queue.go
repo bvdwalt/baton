@@ -26,22 +26,24 @@ const (
 	Next      State = "next"
 	Preparing State = "preparing"
 	Running   State = "running"
+	Stalled   State = "stalled"
 	// Leftover is a command that outlived the baton that started it.
 	Leftover State = "leftover"
 )
 
 type Ticket struct {
-	PID      int                `json:"pid"`
-	State    State              `json:"state"`
-	Lane     Lane               `json:"lane"`
-	Command  string             `json:"command"`
-	Folder   string             `json:"folder"`
-	Joined   time.Time          `json:"joined"`
-	Since    time.Time          `json:"since"`
-	Expected time.Duration      `json:"expected"`
-	Source   string             `json:"source"`
-	Started  []process.Identity `json:"started"`
-	Busy     []Lane             `json:"busy"`
+	PID        int                `json:"pid"`
+	State      State              `json:"state"`
+	Lane       Lane               `json:"lane"`
+	Command    string             `json:"command"`
+	Folder     string             `json:"folder"`
+	Joined     time.Time          `json:"joined"`
+	Since      time.Time          `json:"since"`
+	QuietSince time.Time          `json:"quiet_since"`
+	Expected   time.Duration      `json:"expected"`
+	Source     string             `json:"source"`
+	Started    []process.Identity `json:"started"`
+	Busy       []Lane             `json:"busy"`
 }
 
 // before puts the shortest run first, but not ahead of one that has waited longer than the difference.
@@ -127,11 +129,12 @@ func (p *Place) Run() error {
 		}
 		mine.State, mine.Since = Running, time.Now()
 		for _, other := range others {
-			if other.State != Running && other.State != Leftover {
+			running := other.State == Running || other.State == Stalled
+			if !running && other.State != Leftover {
 				continue
 			}
 			mine.addBusy(other.Lane)
-			if other.State == Running {
+			if running {
 				other.addBusy(mine.Lane)
 				if err := overwrite(other.path, other.Ticket); err != nil {
 					return err
@@ -151,6 +154,14 @@ func (t *Ticket) addBusy(lane Lane) {
 // Started saves which command to wait for if this baton is killed.
 func (p *Place) Started(command process.Identity) error {
 	return p.update(func(t *Ticket) { t.Started = []process.Identity{command} })
+}
+
+func (p *Place) Stall(quietSince time.Time) error {
+	return p.update(func(t *Ticket) { t.State, t.QuietSince = Stalled, quietSince })
+}
+
+func (p *Place) Resume() error {
+	return p.update(func(t *Ticket) { t.State = Running })
 }
 
 // Leave returns the other lanes that were running at some moment during this run.

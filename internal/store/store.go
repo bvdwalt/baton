@@ -14,29 +14,30 @@ import (
 const startedLayout = time.DateTime
 
 type Run struct {
-	ID          int64
-	Started     string
-	Key         string
-	Command     string
-	Label       sql.Null[string]
-	Repo        string
-	Branch      string
-	SHA         string
-	Dirty       int
-	Waited      time.Duration
-	Took        time.Duration
-	Testing     sql.Null[time.Duration]
-	CPU         time.Duration
-	Load        sql.Null[float64]
-	ExitCode    int
-	Interrupted bool
-	Projects    sql.Null[int64]
-	Compiled    int64
-	Power       sql.Null[string]
-	PowerEnd    sql.Null[string]
-	Comparison  sql.Null[string]
-	Queue       sql.Null[string]
-	Busy        sql.Null[string]
+	ID           int64
+	Started      string
+	Key          string
+	Command      string
+	Label        sql.Null[string]
+	Repo         string
+	Branch       string
+	SHA          string
+	Dirty        int
+	Waited       time.Duration
+	Took         time.Duration
+	Testing      sql.Null[time.Duration]
+	CPU          time.Duration
+	Load         sql.Null[float64]
+	ExitCode     int
+	Interrupted  bool
+	Projects     sql.Null[int64]
+	Compiled     int64
+	Power        sql.Null[string]
+	PowerEnd     sql.Null[string]
+	Comparison   sql.Null[string]
+	Queue        sql.Null[string]
+	Busy         sql.Null[string]
+	LongestQuiet sql.Null[time.Duration]
 }
 
 func FormatStarted(t time.Time) string { return t.Format(startedLayout) }
@@ -52,7 +53,8 @@ func (r Run) BuildOptions() string {
 }
 
 const columns = `id, started, key, command, label, repo, branch, sha, dirty, waited, seconds, test_seconds, cpu, load,
-	exit_code, interrupted, projects, compiled, power, power_end, comparison, queue, busy`
+	exit_code, interrupted, projects, compiled, power, power_end, comparison, queue, busy,
+	longest_quiet`
 
 type Store struct{ db *sql.DB }
 
@@ -108,14 +110,15 @@ func (s *Store) query(where string, args ...any) (runs []Run, err error) {
 	for rows.Next() {
 		var r Run
 		var waited, took, cpu float64
-		var testing sql.Null[float64]
+		var testing, quiet sql.Null[float64]
 		if err := rows.Scan(&r.ID, &r.Started, &r.Key, &r.Command, &r.Label, &r.Repo, &r.Branch, &r.SHA, &r.Dirty,
 			&waited, &took, &testing, &cpu, &r.Load, &r.ExitCode, &r.Interrupted, &r.Projects, &r.Compiled,
-			&r.Power, &r.PowerEnd, &r.Comparison, &r.Queue, &r.Busy); err != nil {
+			&r.Power, &r.PowerEnd, &r.Comparison, &r.Queue, &r.Busy, &quiet); err != nil {
 			return nil, err
 		}
 		r.Waited, r.Took, r.CPU = duration(waited), duration(took), duration(cpu)
 		r.Testing = sql.Null[time.Duration]{V: duration(testing.V), Valid: testing.Valid}
+		r.LongestQuiet = sql.Null[time.Duration]{V: duration(quiet.V), Valid: quiet.Valid}
 		runs = append(runs, r)
 	}
 	return runs, rows.Err()
@@ -131,12 +134,13 @@ func (s *Store) Save(r Run, slowest []dotnet.Target) (id int64, err error) {
 	defer func() { _ = tx.Rollback() }()
 
 	testing := sql.Null[float64]{V: r.Testing.V.Seconds(), Valid: r.Testing.Valid}
+	quiet := sql.Null[float64]{V: r.LongestQuiet.V.Seconds(), Valid: r.LongestQuiet.Valid}
 	result, err := tx.Exec(`INSERT INTO runs (started, key, command, label, repo, branch, sha, dirty, waited, seconds,
-		test_seconds, cpu, load, exit_code, interrupted, projects, compiled, power, power_end, comparison, queue, busy)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		test_seconds, cpu, load, exit_code, interrupted, projects, compiled, power, power_end, comparison, queue, busy,
+		longest_quiet) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Started, r.Key, r.Command, r.Label, r.Repo, r.Branch, r.SHA, r.Dirty, r.Waited.Seconds(), r.Took.Seconds(),
 		testing, r.CPU.Seconds(), r.Load, r.ExitCode, r.Interrupted, r.Projects, r.Compiled, r.Power, r.PowerEnd,
-		r.Comparison, r.Queue, r.Busy)
+		r.Comparison, r.Queue, r.Busy, quiet)
 	if err != nil {
 		return 0, err
 	}
