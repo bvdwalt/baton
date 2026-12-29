@@ -1,6 +1,7 @@
 package process
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
@@ -47,6 +48,17 @@ func TestRunReportsExitCodesAndSignals(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("%s: got %+v, %v, want %+v", script, got, err, want)
 		}
+	}
+}
+
+func TestRunReportsAFailedWait(t *testing.T) {
+	got, err := Run(exec.Command("true"), nil, func(pid int) {
+		if _, err := syscall.Wait4(pid, nil, 0, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !errors.Is(err, syscall.ECHILD) {
+		t.Errorf("got %+v, %v, want %v", got, err, syscall.ECHILD)
 	}
 }
 
