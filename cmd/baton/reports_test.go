@@ -2,6 +2,7 @@ package main
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -37,6 +38,17 @@ func TestImpactComparesLabelsAndIgnoresTuningOptions(t *testing.T) {
 		equal(t, "key", r.Key, "dotnet build X")
 	}
 	equal(t, "the last run has a label", runs[len(runs)-1].Label.Valid, false)
+}
+
+func TestTryRefusesUnknownOptions(t *testing.T) {
+	s := newSandbox(t)
+	s.baton("try", "faster", "-m:4")
+	for _, args := range [][]string{{"--help"}, {"-h"}, {"--of"}, {"--off", "now"}} {
+		r := s.baton(append([]string{"try"}, args...)...)
+		equal(t, strings.Join(args, " "), r.code, usageExit)
+		contains(t, r.stderr, "'try' takes a label or --off")
+		contains(t, s.baton("try").stdout, "labelled: faster -m:4\n")
+	}
 }
 
 func TestRunsWithOtherBuildOptionsAreNotMixed(t *testing.T) {
