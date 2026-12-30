@@ -80,7 +80,7 @@ func newSandbox(t *testing.T) *sandbox {
 	s.installSDK("99.0", "bin")
 	s.processes("")
 	s.power("AC")
-	s.vars = []string{actAsBaton + "=1", "HOME=" + dir, "BATON_HOME=" + s.state,
+	s.vars = []string{actAsBaton + "=1", "HOME=" + dir, "TMPDIR=" + dir, "BATON_HOME=" + s.state,
 		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 	return s
 }
