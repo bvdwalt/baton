@@ -120,13 +120,16 @@ func TestWaitingIsInNoTiming(t *testing.T) {
 
 func TestDifferentQueuesRunTogetherAndSaySo(t *testing.T) {
 	s := newSandbox(t)
-	s.script("bin/npm", "#!/bin/sh\nsleep 2\n")
+	s.script("bin/npm", "#!/bin/sh\nread line < gate\n")
+	gate := filepath.Join(s.repo, "gate")
+	check(t, syscall.Mkfifo(gate, 0o600))
 	web := s.start("npm", "run", "build")
 	s.awaitState(web, queue.Running)
 	build := s.baton("dotnet", "build")
 	lacks(t, build.stderr, "waiting")
 	recipe := s.start("true")
 	s.awaitState(recipe, queue.Waiting)
+	check(t, os.WriteFile(gate, []byte("go\n"), 0o600))
 	equal(t, "exit code", web.wait(), 0)
 	equal(t, "exit code", recipe.wait(), 0)
 
