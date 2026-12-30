@@ -46,6 +46,63 @@ func TestStalledRunIsMarkedUntilItMakesProgress(t *testing.T) {
 	lacks(t, s.baton("show", "1").stdout, "quiet     -")
 }
 
+func TestStallIsFoundAfterMeasurementsFail(t *testing.T) {
+	s := newSandbox(t)
+	s.script("bin/ps", `#!/bin/sh
+case "$*" in *time=,*)
+	[ -e ../broken ] && { : > ../failed; exit 1; }
+	: > ../measured
+esac
+/bin/ps "$@" | grep -vE 'dotnet [a-z]|node[mM]ode|VBCSCompiler'
+`)
+	s.vars = append(s.vars, stalledAfterVariable+"=3s")
+	gate := filepath.Join(s.repo, "gate")
+	check(t, syscall.Mkfifo(gate, 0o600))
+	appears := func(name string) {
+		t.Helper()
+		s.eventually(name, func() bool {
+			_, err := os.Stat(filepath.Join(s.dir, name))
+			return err == nil
+		})
+		check(t, os.Remove(filepath.Join(s.dir, name)))
+	}
+
+	s.script("broken", "")
+	stuck := s.start("sh", "-c", "read line < gate")
+	appears("failed")
+	check(t, os.Remove(filepath.Join(s.dir, "broken")))
+	appears("measured")
+	s.script("broken", "")
+	appears("failed")
+	check(t, os.Remove(filepath.Join(s.dir, "broken")))
+
+	s.awaitState(stuck, queue.Stalled)
+	check(t, os.WriteFile(gate, []byte("go\n"), 0o600))
+	equal(t, "exit code", stuck.wait(), 0)
+	equal(t, "warnings", strings.Count(stuck.stderr(), "cannot watch this run"), 1)
+	equal(t, "other processes are known", s.runs()[0].OtherCores.Valid, true)
+}
+
+func TestStallIsMarkedOnceTheQueueCanBeWritten(t *testing.T) {
+	s := newSandbox(t)
+	s.realProcesses()
+	s.vars = append(s.vars, stalledAfterVariable+"=3s")
+	gate := filepath.Join(s.repo, "gate")
+	check(t, syscall.Mkfifo(gate, 0o600))
+
+	stuck := s.start("sh", "-c", "read line < gate")
+	s.awaitState(stuck, queue.Running)
+	lock := filepath.Join(s.state, "queue", "lock")
+	check(t, os.Chmod(lock, 0))
+	s.eventually("a warning", func() bool { return strings.Contains(stuck.stderr(), "permission denied") })
+	check(t, os.Chmod(lock, 0o644))
+
+	s.awaitState(stuck, queue.Stalled)
+	check(t, os.WriteFile(gate, []byte("go\n"), 0o600))
+	equal(t, "exit code", stuck.wait(), 0)
+	equal(t, "warnings", strings.Count(stuck.stderr(), "no progress"), 1)
+}
+
 func TestStartingShortCommandsIsProgress(t *testing.T) {
 	now := time.Now()
 	p := startProgress(now)
