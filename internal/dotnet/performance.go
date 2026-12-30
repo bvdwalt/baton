@@ -32,7 +32,7 @@ var (
 
 func WithPerformanceLog(command []string, file string) []string {
 	runsDLL := slices.ContainsFunc(command, func(arg string) bool { return strings.HasSuffix(arg, ".dll") })
-	if len(command) < 2 || command[0] != Name || !slices.Contains(msbuildVerbs, command[1]) || runsDLL {
+	if len(command) < 2 || !Is(command) || !slices.Contains(msbuildVerbs, command[1]) || runsDLL {
 		return command
 	}
 	end := len(command)

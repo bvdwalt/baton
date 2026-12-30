@@ -36,7 +36,7 @@ func BuildOptions(command []string) []string {
 }
 
 func splitTuning(command []string) (work []string, tuning []option) {
-	if len(command) == 0 || command[0] != Name {
+	if !Is(command) {
 		return command, nil
 	}
 	end := len(command)

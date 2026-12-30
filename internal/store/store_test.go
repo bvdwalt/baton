@@ -127,6 +127,8 @@ func TestEstimate(t *testing.T) {
 	estimate(20*time.Second, "earlier runs", "dotnet build X", "mains low", "dotnet", "build", "X")
 	estimate(99*time.Second, "earlier runs", "dotnet build X", "mains", "dotnet", "build", "X", "--property", "A=1")
 	estimate(20*time.Second, "similar runs", "dotnet build Y", "mains", "dotnet", "build", "Y")
+	estimate(20*time.Second, "similar runs", "/x/dotnet build Y", "mains", "/x/dotnet", "build", "Y")
+	estimate(5*time.Minute, "a guess", "/x/dotnet test Y", "mains", "/x/dotnet", "test", "Y")
 	estimate(5*time.Minute, "a guess", "npm run test", "mains", "npm", "run", "test")
 }
 
