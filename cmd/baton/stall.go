@@ -71,11 +71,7 @@ func newRunWatch(place *queue.Place, lane queue.Lane, log, folder string) *runWa
 }
 
 func (w *runWatch) start(pid int) {
-	w.running.Go(func() {
-		if err := w.check(pid); err != nil {
-			say("cannot measure what runs on this machine: %v", err)
-		}
-	})
+	w.running.Go(func() { w.check(pid) })
 }
 
 func (w *runWatch) stop(r *store.Run) {
@@ -106,17 +102,23 @@ func higher(a, b sql.Null[float64]) sql.Null[float64] {
 	return a
 }
 
-func (w *runWatch) check(pid int) error {
+func (w *runWatch) check(pid int) {
 	interval := time.NewTicker(measureInterval)
 	defer interval.Stop()
 	mayStartDotnet := w.lane.Conflicts(queue.Dotnet)
 	p := startProgress(time.Now())
-	stalled := false
-	measured, err := process.MeasureCPU(pid, mayStartDotnet)
-	if err != nil {
-		return err
+	stalled, marked, warned := false, false, false
+	warnOnce := func(err error) {
+		if !warned {
+			warned = true
+			say("cannot watch this run, will keep trying: %v", err)
+		}
 	}
-	w.others = process.StartOthers(time.Now(), measured)
+	if measured, err := process.MeasureCPU(pid, mayStartDotnet); err != nil {
+		warnOnce(err)
+	} else {
+		w.others = process.StartOthers(time.Now(), measured)
+	}
 	w.measurePressure()
 	for {
 		ended := false
@@ -126,34 +128,49 @@ func (w *runWatch) check(pid int) error {
 		case <-interval.C:
 		}
 		measured, err := process.MeasureCPU(pid, mayStartDotnet)
-		if err != nil {
-			return err
-		}
 		w.measurePressure()
-		if ended {
+		switch {
+		case err != nil:
+			warnOnce(err)
+		case w.others == nil:
+			w.others = process.StartOthers(time.Now(), measured)
+		case ended:
 			w.others.Finish(time.Now(), measured)
-			return nil
+		default:
+			w.others.Add(time.Now(), measured)
 		}
-		w.others.Add(time.Now(), measured)
+		if ended {
+			return
+		}
+		if err != nil {
+			continue
+		}
 		quiet, checked := p.measured(time.Now(), measured.Own, fileSize(w.log))
 		if !checked {
 			continue
 		}
 		w.quiet = sql.Null[time.Duration]{V: p.longest, Valid: true}
 
-		switch {
-		case quiet >= stalledAfter && !stalled:
-			stalled = true
+		if quiet >= stalledAfter && !stalled {
 			say("no progress for %s. %s", duration(quiet), stalledAdvice(os.Getpid(), w.folder))
-			err = w.place.Stall(p.last)
-		case quiet < stalledAfter && stalled:
-			stalled = false
-			err = w.place.Resume()
 		}
-		if err != nil {
-			return err
+		stalled = quiet >= stalledAfter
+		if stalled == marked {
+			continue
 		}
+		if err := w.mark(stalled, p.last); err != nil {
+			warnOnce(err)
+			continue
+		}
+		marked = stalled
 	}
+}
+
+func (w *runWatch) mark(stalled bool, quietSince time.Time) error {
+	if stalled {
+		return w.place.Stall(quietSince)
+	}
+	return w.place.Resume()
 }
 
 func stalledAdvice(pid int, folder string) string {
