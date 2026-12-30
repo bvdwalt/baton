@@ -474,6 +474,8 @@ func setLabel(out io.Writer, s *store.Store, args []string) error {
 	switch {
 	case slices.Equal(args, []string{"--off"}):
 		err = s.ClearLabel(repo)
+	case len(args) > 0 && strings.HasPrefix(args[0], "-"):
+		return usageError("'try' takes a label or --off")
 	case len(args) > 0:
 		err = s.SetLabel(repo, strings.Join(args, " "))
 	}
