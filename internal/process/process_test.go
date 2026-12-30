@@ -2,8 +2,10 @@ package process
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"syscall"
 	"testing"
@@ -52,13 +54,39 @@ func TestRunReportsExitCodesAndSignals(t *testing.T) {
 }
 
 func TestRunReportsAFailedWait(t *testing.T) {
-	got, err := Run(exec.Command("true"), nil, func(pid int) {
-		if _, err := syscall.Wait4(pid, nil, 0, nil); err != nil {
-			t.Fatal(err)
+	output, closed := io.Pipe()
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("echo", "x")
+	cmd.Stdout = closed
+	if got, err := Run(cmd, nil, func(int) {}); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("got %+v, %v, want %v", got, err, io.ErrClosedPipe)
+	}
+}
+
+func TestRunSendsNoSignalToACommandThatEnded(t *testing.T) {
+	folder := t.TempDir()
+	looked := filepath.Join(folder, "looked")
+	if err := os.WriteFile(filepath.Join(folder, "ps"), []byte("#!/bin/sh\ntouch '"+looked+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", folder+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for range 10 {
+		signals := make(chan os.Signal, 1)
+		got, err := Run(exec.Command("true"), signals, func(pid int) {
+			for exists(pid) {
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(20 * time.Millisecond)
+			signals <- syscall.SIGTERM
+		})
+		if err != nil || !got.Interrupted {
+			t.Fatalf("got %+v, %v", got, err)
 		}
-	})
-	if !errors.Is(err, syscall.ECHILD) {
-		t.Errorf("got %+v, %v, want %v", got, err, syscall.ECHILD)
+	}
+	if _, err := os.Stat(looked); err == nil {
+		t.Error("looked for processes to stop after the command ended")
 	}
 }
 
