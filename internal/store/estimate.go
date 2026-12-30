@@ -53,11 +53,11 @@ func (s *Store) Estimate(command []string, project, key string, power sql.Null[s
 }
 
 func sameVerb(r Run, command []string) bool {
-	if command[0] != dotnet.Name || len(command) < 2 {
+	if !dotnet.Is(command) || len(command) < 2 {
 		return false
 	}
 	other, err := shellquote.Split(r.Command)
-	return err == nil && len(other) > 1 && slices.Equal(other[:2], command[:2])
+	return err == nil && dotnet.Is(other) && len(other) > 1 && other[1] == command[1]
 }
 
 func OnPower(runs []Run, power sql.Null[string]) []Run {

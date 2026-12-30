@@ -37,6 +37,25 @@ func TestFindBuild(t *testing.T) {
 	}
 }
 
+func TestSkipsQueue(t *testing.T) {
+	for line, want := range map[string]bool{
+		"dotnet":               true,
+		"dotnet run":           true,
+		"dotnet --info":        true,
+		"dotnet build":         false,
+		"/x/dotnet run":        true,
+		"/x/dotnet watch":      true,
+		"/x/dotnet --info":     true,
+		"/x/dotnet build":      false,
+		"/x/dotnet/script run": false,
+		"npm run":              false,
+	} {
+		if got := SkipsQueue(strings.Fields(line)); got != want {
+			t.Errorf("%s: got %v", line, got)
+		}
+	}
+}
+
 func TestTuningOptions(t *testing.T) {
 	for line, want := range map[string]struct{ work, options string }{
 		"dotnet build X":                        {"dotnet build X", ""},
@@ -46,6 +65,7 @@ func TestTuningOptions(t *testing.T) {
 		"dotnet build -m X -bl":                 {"dotnet build X", "-m"},
 		"dotnet test X -c Release -- -p:A=1 -v": {"dotnet test X -c Release -- -p:A=1 -v", ""},
 		"dotnet build X -v":                     {"dotnet build X", ""},
+		"/x/dotnet build X -p:A=1 -v q":         {"/x/dotnet build X", "-p:A=1"},
 		"npm run -p A=1":                        {"npm run -p A=1", ""},
 	} {
 		command := strings.Fields(line)
@@ -60,6 +80,7 @@ func TestPerformanceLogIsOnlyAddedWhereMSBuildReadsIt(t *testing.T) {
 	const added = "-flp9:LogFile=f;Verbosity=quiet;PerformanceSummary"
 	for line, want := range map[string]string{
 		"dotnet build X":       "dotnet build X " + added,
+		"/x/dotnet build X":    "/x/dotnet build X " + added,
 		"dotnet test X -- A=1": "dotnet test X " + added + " -- A=1",
 		"dotnet test a.dll":    "dotnet test a.dll",
 		"dotnet ef update":     "dotnet ef update",

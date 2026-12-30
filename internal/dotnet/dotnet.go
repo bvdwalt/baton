@@ -1,6 +1,7 @@
 package dotnet
 
 import (
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,13 +22,17 @@ var (
 	builtApp  = regexp.MustCompile(`(?i)/bin/([^/ ]+/)?(debug|release)[_/]`)
 )
 
+func Is(command []string) bool {
+	return len(command) > 0 && filepath.Base(command[0]) == Name
+}
+
 func Builds(args []string) bool {
 	return len(args) > 0 && slices.Contains(buildVerbs, args[0])
 }
 
 // 'run' and 'watch' can keep running for hours. Options such as --info return at once.
 func SkipsQueue(command []string) bool {
-	if command[0] != Name {
+	if !Is(command) {
 		return false
 	}
 	return len(command) == 1 || command[1] == "run" || command[1] == "watch" || strings.HasPrefix(command[1], "-")
