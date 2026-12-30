@@ -145,7 +145,16 @@ func (w *runWatch) check(pid int) {
 		if err != nil {
 			continue
 		}
-		quiet, checked := p.measured(time.Now(), measured.Own, fileSize(w.log))
+		overlapped, err := w.place.OverlappedInLane()
+		if err != nil {
+			warnOnce(err)
+			continue
+		}
+		cpu := measured.Own
+		if overlapped {
+			cpu = measured.Started
+		}
+		quiet, checked := p.measured(time.Now(), cpu, fileSize(w.log))
 		if !checked {
 			continue
 		}

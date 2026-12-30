@@ -13,12 +13,13 @@ import (
 type CPUTimes map[int]time.Duration
 
 type Measurement struct {
+	Started      CPUTimes
 	Own          CPUTimes
 	Others       CPUTimes
 	ProgramNames map[int]string
 }
 
-// A build server can belong to an earlier build, so allBuildServers adds those that root did not start.
+// A build server can belong to an earlier build, so allBuildServers adds to Own those that root did not start.
 func MeasureCPU(root int, allBuildServers bool) (Measurement, error) {
 	listing, err := ps("pid=,ppid=,time=,args=")
 	if err != nil {
@@ -28,9 +29,10 @@ func MeasureCPU(root int, allBuildServers bool) (Measurement, error) {
 	if err != nil {
 		return Measurement{}, err
 	}
+	started, _ := cpuOf(listing, root, false)
 	own, others := cpuOf(listing, root, allBuildServers)
 	delete(others, os.Getpid())
-	return Measurement{Own: own, Others: others, ProgramNames: parseNames(names)}, nil
+	return Measurement{Started: started, Own: own, Others: others, ProgramNames: parseNames(names)}, nil
 }
 
 func ps(columns string) (string, error) {

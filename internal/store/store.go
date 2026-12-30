@@ -208,6 +208,29 @@ func (s *Store) Drop(id int64) error {
 	return tx.Commit()
 }
 
+func (s *Store) Limits() (limits map[string]int, err error) {
+	rows, err := s.db.Query(`SELECT queue, runs FROM limits`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	limits = map[string]int{}
+	for rows.Next() {
+		var queue string
+		var runs int
+		if err := rows.Scan(&queue, &runs); err != nil {
+			return nil, err
+		}
+		limits[queue] = runs
+	}
+	return limits, rows.Err()
+}
+
+func (s *Store) SetLimit(queue string, runs int) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO limits (queue, runs) VALUES (?, ?)`, queue, runs)
+	return err
+}
+
 func (s *Store) DefaultLabel(repo string) (label sql.Null[string], err error) {
 	err = s.db.QueryRow(`SELECT label FROM labels WHERE repo = ?`, repo).Scan(&label)
 	if errors.Is(err, sql.ErrNoRows) {

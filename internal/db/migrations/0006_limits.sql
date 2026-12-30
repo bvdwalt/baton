@@ -1,0 +1,1 @@
+CREATE TABLE limits (queue TEXT PRIMARY KEY, runs INTEGER NOT NULL);

@@ -46,6 +46,9 @@ func (s *Store) Estimate(command []string, project, key string, power sql.Null[s
 			if comparable := OnPower(nearest, power); len(comparable) > 0 {
 				nearest = comparable
 			}
+			if undisturbed := withoutOverlap(nearest); len(undisturbed) > 0 {
+				nearest = undisturbed
+			}
 			return Estimate{MedianTook(nearest[:min(estimateFrom, len(nearest))]), found.source}, nil
 		}
 	}
@@ -68,6 +71,10 @@ func OnPower(runs []Run, power sql.Null[string]) []Run {
 		}
 	}
 	return found
+}
+
+func withoutOverlap(runs []Run) []Run {
+	return slices.DeleteFunc(slices.Clone(runs), func(r Run) bool { return r.Busy.Valid })
 }
 
 func MedianTook(runs []Run) time.Duration {

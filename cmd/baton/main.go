@@ -52,6 +52,8 @@ Compare
 
 Queue
   baton queue         what is running and waiting, in the order it will run
+  baton limit [QUEUE N]
+                      let a queue run N commands at once in every session, or show the limits
 
 Other
   baton hook          Claude Code PreToolUse hook that blocks dotnet builds started without baton
@@ -61,6 +63,12 @@ dotnet has its own queue. npm, npx, pnpm and yarn share the queue 'npm'. Differe
 Every other command runs alone, because baton cannot see whether a recipe or script starts dotnet. Use --queue only
 when you know it does not. An --a/--b comparison also runs alone, and its result counts only its own rounds. It keeps
 its turn until the last round ends, so other commands wait for all of it. --times waits for a new turn before each run.
+
+A queue runs one command at a time unless 'baton limit' sets a higher number. BATON_LIMIT=N replaces that limit for one
+command or one terminal. When commands have different limits, the lowest one applies, so BATON_LIMIT=1 runs a command
+without others from its queue. Two commands in one checkout never run together, because they write to the same build
+output. With a limit above 1, baton turns off MSBuild node reuse for dotnet commands. Each node then works for one run,
+so baton can see when that run makes no progress.
 
 The shortest run goes first. baton estimates the time from earlier runs of the same command, then from similar dotnet
 commands, and otherwise assumes 5 minutes. A command that joins the queue more than 20 minutes after a run with an
@@ -81,8 +89,8 @@ No timing includes time in the queue. Each project has its own history, which al
 a project count as the same command when only the dotnet options -p:, -bl, -v, -clp or -m differ. 'impact' lists runs
 with other -p: or -m options separately, and 'last time' leaves them out. baton keeps failed and interrupted runs but
 does not compare them. Load, power source and other queues change during the day, so trust an --a/--b comparison over
-two batches made at different times. baton marks runs as not comparable when their power source differs or another queue
-was busy.
+two batches made at different times. baton marks runs as not comparable when their power source differs or another run
+was busy at the same time.
 
 baton also waits for dotnet commands started without it, but those do not wait for baton. 'dotnet run' and 'dotnet
 watch' skip the queue, because they can keep running for hours. A command inside another baton run also skips it, until
@@ -125,6 +133,7 @@ func say(format string, args ...any) {
 
 var reports = map[string]func(io.Writer, *store.Store, []string) error{
 	"history": history, "impact": impact, "show": show, "diff": diff, "try": setLabel, "drop": drop,
+	"limit": showOrSetLimit,
 }
 
 func run(name string, args []string, out io.Writer) error {
