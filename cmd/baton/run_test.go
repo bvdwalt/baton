@@ -31,6 +31,16 @@ func TestOutputExitCodeAndMetrics(t *testing.T) {
 	equal(t, "load is known", run.Load.Valid, true)
 }
 
+func TestSlowProcessListIsInNoTiming(t *testing.T) {
+	s := newSandbox(t)
+	s.script("bin/ps", "#!/bin/sh\nsleep 1.5\n/bin/ps \"$@\" | grep -vE 'dotnet [a-z]'\n")
+	r := s.baton("dotnet", "build")
+	contains(t, r.stderr, "run 1 took 0.")
+	lacks(t, r.stderr, "waiting")
+	lacks(t, r.stderr, "could not save")
+	equal(t, "waited", s.runs()[0].Waited, 0)
+}
+
 func TestDoubleDashRunsACommandNamedLikeAReport(t *testing.T) {
 	s := newSandbox(t)
 	s.script("bin/show", "#!/bin/sh\necho \"shown $1\"\n")

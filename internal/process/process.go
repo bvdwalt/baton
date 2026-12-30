@@ -70,12 +70,17 @@ func WithoutTrees(processes []Process, roots []int) []Process {
 	return slices.DeleteFunc(slices.Clone(processes), func(p Process) bool { return slices.Contains(started, p.PID) })
 }
 
+var ErrEnded = errors.New("the process has ended")
+
 func Identify(pid int) (Identity, error) {
 	cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
 	// The start time is compared as text, so it must not depend on the caller's language or time zone.
 	cmd.Env = append(cmd.Environ(), "LC_ALL=C", "TZ=UTC")
 	out, err := cmd.Output()
 	if err != nil {
+		if !exists(pid) {
+			err = ErrEnded
+		}
 		return Identity{}, fmt.Errorf("find process %d: %w", pid, err)
 	}
 	return Identity{PID: pid, Started: strings.TrimSpace(string(out))}, nil

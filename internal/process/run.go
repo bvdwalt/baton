@@ -52,9 +52,14 @@ func Run(cmd *exec.Cmd, signals <-chan os.Signal, started func(pid int)) (Result
 	if err := cmd.Start(); err != nil {
 		return Result{}, err
 	}
-	started(cmd.Process.Pid)
+	var took time.Duration
 	ended := make(chan error, 1)
-	go func() { ended <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		took = time.Since(begin)
+		ended <- err
+	}()
+	started(cmd.Process.Pid)
 
 	var waitErr error
 	var received []os.Signal
@@ -63,12 +68,16 @@ func Run(cmd *exec.Cmd, signals <-chan os.Signal, started func(pid int)) (Result
 		select {
 		case s := <-signals:
 			received = append(received, s)
-			signalled = append(signalled, passOn(s, cmd.Process.Pid)...)
+			select {
+			case waitErr = <-ended:
+				running = false
+			default:
+				signalled = append(signalled, passOn(s, cmd.Process.Pid)...)
+			}
 		case waitErr = <-ended:
 			running = false
 		}
 	}
-	took := time.Since(begin)
 	if len(received) == 0 {
 		select {
 		case s := <-signals:

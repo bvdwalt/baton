@@ -130,9 +130,9 @@ type turn struct {
 	key     string
 	limit   int
 
-	waitingSince time.Time
-	runsLeft     int
-	timePerRun   time.Duration
+	waited     time.Duration
+	runsLeft   int
+	timePerRun time.Duration
 }
 
 func (r request) execute() error {
@@ -221,7 +221,6 @@ func (r request) takeTurn(signals <-chan os.Signal, runs int) (*turn, error) {
 	expected := estimate(r.command, t.project, t.key)
 	t.timePerRun = expected.Took
 	joined := time.Now()
-	t.waitingSince = joined
 	t.place, err = q.Join(queue.Ticket{
 		PID: os.Getpid(), State: queue.Waiting, Lane: r.lane, Command: shellquote.Join(r.command), Folder: folder,
 		Checkout: repo, Limit: limit, Joined: joined, Since: joined, Expected: t.expected(), Source: expected.Source,
@@ -229,7 +228,7 @@ func (r request) takeTurn(signals <-chan os.Signal, runs int) (*turn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := waitForTurn(t.place, signals); err != nil {
+	if err := t.waitForTurn(); err != nil {
 		_, leaveErr := t.place.Leave()
 		return nil, errors.Join(err, leaveErr)
 	}
@@ -241,12 +240,11 @@ func (t *turn) expected() time.Duration { return time.Duration(t.runsLeft) * t.t
 func (r request) run(t *turn) (finished store.Run, performance dotnet.Performance, err error) {
 	defer func() {
 		t.runsLeft--
-		t.waitingSince = time.Now()
+		t.waited = 0
 	}()
-	if err := waitForOutsideDotnet(t.place, r.lane, t.signals); err != nil {
+	if err := t.waitForOutsideDotnet(r.lane); err != nil {
 		return finished, performance, err
 	}
-	waited := time.Since(t.waitingSince)
 	if err := t.place.Prepare(t.expected()); err != nil {
 		return finished, performance, err
 	}
@@ -287,7 +285,7 @@ func (r request) run(t *turn) (finished store.Run, performance dotnet.Performanc
 	finished = store.Run{
 		Started: store.FormatStarted(time.Now()), Key: t.key, Command: shellquote.Join(r.command), Label: r.label,
 		Repo: t.repo, ProjectFolder: t.project, Branch: git("branch", "--show-current"),
-		SHA: git("rev-parse", "--short", "HEAD"), Dirty: changedFiles(), Waited: waited, Load: load(),
+		SHA: git("rev-parse", "--short", "HEAD"), Dirty: changedFiles(), Waited: t.waited, Load: load(),
 		Power: power.Source(), Comparison: r.comparison, Queue: sql.Null[string]{V: string(r.lane), Valid: true},
 	}
 	if err := t.place.Run(); err != nil {
@@ -334,23 +332,25 @@ func launch(place *queue.Place, env []string, path string, args []string, signal
 		if err == nil {
 			err = place.Started(id)
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, process.ErrEnded) {
 			say("could not save which command to wait for if baton is killed: %v", err)
 		}
 		started(pid)
 	})
 }
 
-func pause(d time.Duration, signals <-chan os.Signal) error {
+func (t *turn) wait(d time.Duration) error {
+	begin := time.Now()
+	defer func() { t.waited += time.Since(begin) }()
 	select {
-	case s := <-signals:
+	case s := <-t.signals:
 		return exitError(process.InterruptedBy(s).ExitCode)
 	case <-time.After(d):
 		return nil
 	}
 }
 
-func waitForTurn(place *queue.Place, signals <-chan os.Signal) error {
+func (t *turn) waitForTurn() error {
 	announced := map[string]bool{}
 	announce := func(kind, format string, args ...any) {
 		if !announced[kind] {
@@ -359,7 +359,7 @@ func waitForTurn(place *queue.Place, signals <-chan os.Signal) error {
 		}
 	}
 	for {
-		blockers, err := place.TryTurn()
+		blockers, err := t.place.TryTurn()
 		if err != nil {
 			return err
 		}
@@ -380,16 +380,16 @@ func waitForTurn(place *queue.Place, signals <-chan os.Signal) error {
 					duration(time.Since(other.QuietSince)), other.Command, stalledAdvice(other.PID, other.Folder))
 			}
 		}
-		if err := pause(turnInterval, signals); err != nil {
+		if err := t.wait(turnInterval); err != nil {
 			return err
 		}
 	}
 }
 
-func waitForOutsideDotnet(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) error {
+func (t *turn) waitForOutsideDotnet(lane queue.Lane) error {
 	announced := false
 	for lane.Conflicts(queue.Dotnet) {
-		neighbours, err := place.NeighbourPIDs()
+		neighbours, err := t.place.NeighbourPIDs()
 		if err != nil {
 			return err
 		}
@@ -406,7 +406,7 @@ func waitForOutsideDotnet(place *queue.Place, lane queue.Lane, signals <-chan os
 			say("waiting for dotnet started without baton, pid %d: %.*s", build.PID, shownArguments, build.Args)
 			announced = true
 		}
-		if err := pause(outsideRecheck, signals); err != nil {
+		if err := t.wait(outsideRecheck); err != nil {
 			return err
 		}
 	}
