@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"github.com/jigsmiths/baton/internal/db"
 	"github.com/jigsmiths/baton/internal/dotnet"
 	"github.com/jigsmiths/baton/internal/queue"
@@ -61,7 +59,8 @@ Other
 
 dotnet has its own queue. npm, npx, pnpm and yarn share the queue 'npm'. Different queues run at the same time.
 Every other command runs alone, because baton cannot see whether a recipe or script starts dotnet. Use --queue only
-when you know it does not. An --a/--b comparison also runs alone, and its result counts only its own rounds.
+when you know it does not. An --a/--b comparison also runs alone, and its result counts only its own rounds. It keeps
+its turn until the last round ends, so other commands wait for all of it. --times waits for a new turn before each run.
 
 The shortest run goes first. baton estimates the time from earlier runs of the same command, then from similar dotnet
 commands, and otherwise assumes 5 minutes. A command that joins the queue more than 20 minutes after a run with an
@@ -258,16 +257,7 @@ func (o options) runAll(command []string, out io.Writer) error {
 	}
 
 	r.lane = queue.Alone
-	r.comparison = sql.Null[string]{V: uuid.NewString(), Valid: true}
-	for range o.rounds {
-		for _, v := range o.variants {
-			r.label, r.switchTo = v.label, v.switchTo
-			if err := r.execute(); err != nil {
-				return err
-			}
-		}
-	}
-	return withStore(func(s *store.Store) error { return comparisonImpact(out, s, r.comparison.V) })
+	return r.compare(o.variants, o.rounds, out)
 }
 
 func home() (string, error) {

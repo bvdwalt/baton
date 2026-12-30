@@ -3,8 +3,11 @@ package main
 import (
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jigsmiths/baton/internal/queue"
 )
 
 func matches(t *testing.T, text, pattern string) {
@@ -82,6 +85,30 @@ func TestComparisonAlternatesAndCountsOnlyItsOwnRounds(t *testing.T) {
 	}
 	equal(t, "labels", labels, []string{"one", "two", "one", "two", "one", "two", "one", "two"})
 	equal(t, "comparisons", len(comparisons), 2)
+}
+
+func TestFailedComparisonShowsTheCompletedRounds(t *testing.T) {
+	s := newSandbox(t)
+	s.script("repo/work", "echo x >> n; [ $(wc -l < n) -lt 4 ] || exit 7")
+	r := s.baton("--a", "one=", "--b", "two=", "--times", "3", "sh", "work")
+	equal(t, "exit code", r.code, 7)
+	contains(t, r.stderr, `comparison stopped in round 2 of 3 at "two"`)
+	matches(t, r.stdout, `one +2 `)
+	matches(t, r.stdout, `two +1 .*too few runs`)
+	equal(t, "saved runs", len(s.runs()), 4)
+}
+
+func TestInterruptedComparisonStops(t *testing.T) {
+	s := newSandbox(t)
+	s.realProcesses()
+	p := s.start("--a", "one=", "--b", "two=", "sleep", "30")
+	s.awaitState(p, queue.Running)
+	check(t, p.Process.Signal(syscall.SIGTERM))
+	equal(t, "exit code", p.wait(), 143)
+	contains(t, p.stderr(), `comparison stopped in round 1 of 5 at "one"`)
+	lacks(t, p.stderr(), "no saved runs")
+	equal(t, "saved runs", len(s.runs()), 1)
+	contains(t, s.baton("queue").stdout, "the queue is empty")
 }
 
 func TestPowerSource(t *testing.T) {

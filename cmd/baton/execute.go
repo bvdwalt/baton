@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/jigsmiths/baton/internal/dotnet"
 	"github.com/jigsmiths/baton/internal/power"
@@ -125,13 +128,16 @@ type turn struct {
 	repo    string
 	project string
 	key     string
-	waited  time.Duration
+
+	waitingSince time.Time
+	runsLeft     int
+	timePerRun   time.Duration
 }
 
 func (r request) execute() error {
 	signals, stop := process.StopSignals()
 	defer stop()
-	t, err := r.takeTurn(signals)
+	t, err := r.takeTurn(signals, 1)
 	if err != nil {
 		return err
 	}
@@ -147,49 +153,96 @@ func (r request) execute() error {
 	return save(finished, performance)
 }
 
-func (r request) takeTurn(signals <-chan os.Signal) (turn, error) {
+func (r request) compare(variants []variant, rounds int, out io.Writer) error {
+	signals, stop := process.StopSignals()
+	defer stop()
+	r.comparison = sql.Null[string]{V: uuid.NewString(), Valid: true}
+	t, err := r.takeTurn(signals, rounds*len(variants))
+	if err != nil {
+		return err
+	}
+	for round := range rounds {
+		for _, v := range variants {
+			r.label, r.switchTo = v.label, v.switchTo
+			if err := r.runAndSave(t); err != nil {
+				_, leaveErr := t.place.Leave()
+				say("comparison stopped in round %d of %d at %q", round+1, rounds, v.label.V)
+				return errors.Join(err, leaveErr, r.showComparison(out))
+			}
+		}
+	}
+	if _, err := t.place.Leave(); err != nil {
+		say("could not leave the queue: %v", err)
+	}
+	return r.showComparison(out)
+}
+
+func (r request) runAndSave(t *turn) error {
+	finished, performance, err := r.run(t)
+	if err != nil {
+		return err
+	}
+	return errors.Join(save(finished, performance), t.place.Prepare(t.expected()))
+}
+
+func (r request) showComparison(out io.Writer) error {
+	return withStore(func(s *store.Store) error { return comparisonImpact(out, s, r.comparison.V) })
+}
+
+func (r request) takeTurn(signals <-chan os.Signal, runs int) (*turn, error) {
 	env, err := environment(r.lane)
 	if err != nil {
-		return turn{}, err
+		return nil, err
 	}
 	if _, err := lookPath(r.command[0], env); err != nil {
-		return turn{}, err
+		return nil, err
 	}
 	folder, err := workingFolder()
 	if err != nil {
-		return turn{}, err
+		return nil, err
 	}
 	repo := checkout(folder)
-	t := turn{signals: signals, env: env, folder: folder, repo: repo, project: projectFolder(repo),
-		key: comparisonKey(r.command, r.before, folder, repo)}
+	t := &turn{signals: signals, env: env, folder: folder, repo: repo, project: projectFolder(repo),
+		key: comparisonKey(r.command, r.before, folder, repo), runsLeft: runs}
 	stateFolder, err := home()
 	if err != nil {
-		return turn{}, err
+		return nil, err
 	}
 	q, err := queue.Open(stateFolder)
 	if err != nil {
-		return turn{}, err
+		return nil, err
 	}
 
 	expected := estimate(r.command, t.project, t.key)
+	t.timePerRun = expected.Took
 	joined := time.Now()
+	t.waitingSince = joined
 	t.place, err = q.Join(queue.Ticket{
 		PID: os.Getpid(), State: queue.Waiting, Lane: r.lane, Command: shellquote.Join(r.command), Folder: folder,
-		Joined: joined, Since: joined, Expected: expected.Took, Source: expected.Source,
+		Joined: joined, Since: joined, Expected: t.expected(), Source: expected.Source,
 	})
 	if err != nil {
-		return turn{}, err
+		return nil, err
 	}
-	if err := waitForTurn(t.place, r.lane, signals); err != nil {
+	if err := waitForTurn(t.place, signals); err != nil {
 		_, leaveErr := t.place.Leave()
-		return turn{}, errors.Join(err, leaveErr)
+		return nil, errors.Join(err, leaveErr)
 	}
-	t.waited = time.Since(joined)
 	return t, nil
 }
 
-func (r request) run(t turn) (finished store.Run, performance dotnet.Performance, err error) {
-	if err := t.place.Prepare(); err != nil {
+func (t *turn) expected() time.Duration { return time.Duration(t.runsLeft) * t.timePerRun }
+
+func (r request) run(t *turn) (finished store.Run, performance dotnet.Performance, err error) {
+	defer func() {
+		t.runsLeft--
+		t.waitingSince = time.Now()
+	}()
+	if err := waitForOutsideDotnet(r.lane, t.signals); err != nil {
+		return finished, performance, err
+	}
+	waited := time.Since(t.waitingSince)
+	if err := t.place.Prepare(t.expected()); err != nil {
 		return finished, performance, err
 	}
 	for _, setup := range []string{r.switchTo, r.before} {
@@ -226,7 +279,7 @@ func (r request) run(t turn) (finished store.Run, performance dotnet.Performance
 	finished = store.Run{
 		Started: store.FormatStarted(time.Now()), Key: t.key, Command: shellquote.Join(r.command), Label: r.label,
 		Repo: t.repo, ProjectFolder: t.project, Branch: git("branch", "--show-current"),
-		SHA: git("rev-parse", "--short", "HEAD"), Dirty: changedFiles(), Waited: t.waited, Load: load(),
+		SHA: git("rev-parse", "--short", "HEAD"), Dirty: changedFiles(), Waited: waited, Load: load(),
 		Power: power.Source(), Comparison: r.comparison, Queue: sql.Null[string]{V: string(r.lane), Valid: true},
 	}
 	if err := t.place.Run(); err != nil {
@@ -275,16 +328,16 @@ func launch(place *queue.Place, env []string, path string, args []string, signal
 	})
 }
 
-func waitForTurn(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) error {
-	pause := func(d time.Duration) error {
-		select {
-		case s := <-signals:
-			return exitError(process.InterruptedBy(s).ExitCode)
-		case <-time.After(d):
-			return nil
-		}
+func pause(d time.Duration, signals <-chan os.Signal) error {
+	select {
+	case s := <-signals:
+		return exitError(process.InterruptedBy(s).ExitCode)
+	case <-time.After(d):
+		return nil
 	}
+}
 
+func waitForTurn(place *queue.Place, signals <-chan os.Signal) error {
 	announced := map[string]bool{}
 	announce := func(kind, format string, args ...any) {
 		if !announced[kind] {
@@ -298,7 +351,7 @@ func waitForTurn(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) 
 			return err
 		}
 		if len(blockers) == 0 {
-			break
+			return nil
 		}
 		if first := blockers[0]; first.State == queue.Leftover {
 			for _, command := range first.Started {
@@ -314,11 +367,14 @@ func waitForTurn(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) 
 					duration(time.Since(other.QuietSince)), other.Command, stalledAdvice(other.PID, other.Folder))
 			}
 		}
-		if err := pause(turnInterval); err != nil {
+		if err := pause(turnInterval, signals); err != nil {
 			return err
 		}
 	}
+}
 
+func waitForOutsideDotnet(lane queue.Lane, signals <-chan os.Signal) error {
+	announced := false
 	for lane.Conflicts(queue.Dotnet) {
 		processes, err := process.ListWithoutBuildServers()
 		if err != nil {
@@ -329,8 +385,11 @@ func waitForTurn(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) 
 		if !found {
 			return nil
 		}
-		announce("outside", "waiting for dotnet started without baton, pid %d: %.*s", build.PID, shownArguments, build.Args)
-		if err := pause(outsideRecheck); err != nil {
+		if !announced {
+			say("waiting for dotnet started without baton, pid %d: %.*s", build.PID, shownArguments, build.Args)
+			announced = true
+		}
+		if err := pause(outsideRecheck, signals); err != nil {
 			return err
 		}
 	}
