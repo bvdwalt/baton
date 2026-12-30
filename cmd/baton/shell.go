@@ -15,6 +15,9 @@ type shellParser struct {
 	word     strings.Builder
 	inWord   bool
 	heredocs []string
+
+	inSubstitution bool
+	openParens     int
 }
 
 func (p *shellParser) parse() {
@@ -51,7 +54,18 @@ func (p *shellParser) parse() {
 		case p.atRedirectionAmpersand():
 			p.add("&")
 			p.rest = p.rest[1:]
-		case strings.IndexByte(";&|()", c) >= 0:
+		case c == ')' && p.inSubstitution && p.openParens == 0:
+			p.endCommand()
+			return
+		case c == '(':
+			p.endCommand()
+			p.openParens++
+			p.rest = p.rest[1:]
+		case c == ')':
+			p.endCommand()
+			p.openParens--
+			p.rest = p.rest[1:]
+		case strings.IndexByte(";&|", c) >= 0:
 			p.endCommand()
 			p.rest = p.rest[1:]
 		case c == ' ' || c == '\t' || c == '\r':
@@ -113,11 +127,11 @@ func (p *shellParser) doubleQuoted() {
 }
 
 func (p *shellParser) substitution() {
-	body := p.rest[2:]
-	end := closingParen(body)
-	p.commands = append(p.commands, shellCommands(body[:end])...)
+	inner := shellParser{rest: p.rest[2:], inSubstitution: true}
+	inner.parse()
+	p.commands = append(p.commands, inner.commands...)
 	p.add("")
-	p.rest = body[min(end+1, len(body)):]
+	p.rest = strings.TrimPrefix(inner.rest, ")")
 }
 
 func (p *shellParser) backticks() {
@@ -125,31 +139,6 @@ func (p *shellParser) backticks() {
 	p.commands = append(p.commands, shellCommands(body)...)
 	p.add("")
 	p.rest = after
-}
-
-func closingParen(s string) int {
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\\':
-			i++
-		case '\'', '"':
-			quote := s[i]
-			for i++; i < len(s) && s[i] != quote; i++ {
-				if s[i] == '\\' && quote == '"' {
-					i++
-				}
-			}
-		case '(':
-			depth++
-		case ')':
-			if depth == 0 {
-				return i
-			}
-			depth--
-		}
-	}
-	return len(s)
 }
 
 func (p *shellParser) startHeredoc() {
