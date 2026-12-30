@@ -2,12 +2,12 @@
 
 [![ci](https://github.com/jigsmiths/baton/actions/workflows/ci.yml/badge.svg)](https://github.com/jigsmiths/baton/actions/workflows/ci.yml)
 
-baton runs commands one at a time, saves how long each one took, and compares the timings. It stops builds in several terminals or Claude Code sessions from slowing each other down. It is made for macOS.
+baton runs builds and other commands one at a time, saves how long each one took, and compares the timings. Builds that you start in several terminals or Claude Code sessions then do not slow each other down. baton is made for macOS.
 
-- `dotnet` and `npm` each have a queue. Any other command runs alone, because it can start anything.
-- Compares two variants of a build with alternating runs.
-- Warns when a run makes no progress for 5 minutes.
-- Shows how busy other processes kept the machine during a run.
+- `dotnet` has a queue, and `npm`, `npx`, `pnpm` and `yarn` share one. The two queues run at the same time. Any other command runs alone, because it may start a build.
+- baton can alternate between two variants of a build and compare their times.
+- baton prints a warning when a run makes no progress for 5 minutes.
+- baton measures how many CPU cores other processes used during a run.
 
 ## Install
 
@@ -24,14 +24,16 @@ ln -s baton ~/.local/bin/dn     # optional: 'dn build' is short for 'baton dotne
 baton dotnet build App.slnf     # waits until no other dotnet command runs
 baton queue                     # what is running and waiting
 baton history                   # the latest runs with their timings
+
+# compares two branches, five alternating builds each
 baton --a "main=git checkout -q main" --b "mine=git checkout -q mine" dotnet build App.slnf
 ```
 
-Start dev servers and other commands that keep running without baton. Run `baton --help` for everything else.
+Do not use baton for dev servers or other commands that keep running. `baton --help` lists every command and option.
 
 ## Claude Code hook
 
-`baton hook` blocks `dotnet` commands that build or test without baton. It does not see dotnet inside scripts or `just` recipes. Add it to `~/.claude/settings.json`:
+`baton hook` blocks `dotnet` commands that build or test without baton. It does not see `dotnet` inside scripts or `just` recipes. To use it, add this to `~/.claude/settings.json`:
 
 ```json
 {
@@ -46,7 +48,7 @@ Start dev servers and other commands that keep running without baton. Run `baton
 ## Development
 
 ```sh
-just check     # what CI runs: format, lint, tests
+just check     # format, lint, tests
 ```
 
 ## License
