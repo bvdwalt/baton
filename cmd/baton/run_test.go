@@ -210,6 +210,48 @@ func TestSDKIsChosenAfterTheVariantSwitch(t *testing.T) {
 	equal(t, "SDKs", regexp.MustCompile(`fake \S+`).FindAllString(r.stdout, -1), []string{"fake 98.0", "fake 99.0"})
 }
 
+const fakeTestingPlatform = `#!/bin/sh
+for a in "$@"; do case "$a" in
+-flp9:*) f=${a#-flp9:LogFile=}; f=${f%%;*};;
+-bl:*) echo "$a" >> options; [ -n "$BROKEN_LOG" ] || echo log > "${a#-bl:}";;
+esac; done
+case "$1" in
+test) [ -z "$f" ] || { echo "Unknown option '--flp9'"; exit 5; };;
+msbuild) [ "$(cat "$2")" = log ] || exit 1
+	printf 'Target Performance Summary:\n  50 ms  CoreCompile  31 calls\nTask Performance Summary:\n  9 ms  Csc  2 calls\n' > "$f";;
+esac
+`
+
+func TestTestingPlatformRunsKeepTheirBuildDetails(t *testing.T) {
+	s := newSandbox(t)
+	s.script("bin/dotnet", fakeTestingPlatform)
+	s.script("repo/global.json", `{ "test": { "runner": "microsoft.testing.platform" } }`)
+	r := s.baton("dotnet", "test", "--project", "X")
+	equal(t, "exit code", r.code, 0)
+	equal(t, "output", r.stdout, "")
+	contains(t, r.stderr, "compiled 2/31 projects")
+	contains(t, s.baton("show", "1").stdout, "CoreCompile")
+
+	s.script("repo/options", "")
+	lacks(t, s.baton("dotnet", "test", "-bl:mine.binlog").stderr, "cannot read")
+	equal(t, "options", s.read("repo/options"), "-bl:mine.binlog\n")
+
+	s.vars = append(s.vars, "BROKEN_LOG=1")
+	lacks(t, s.baton("dotnet", "test").stderr, "cannot read")
+	equal(t, "saved runs", len(s.runs()), 3)
+}
+
+func TestUnreadableBinaryLogIsReported(t *testing.T) {
+	s := newSandbox(t)
+	s.script("bin/dotnet", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in -bl:*) echo x > \"${a#-bl:}\";; esac; done\n"+
+		"[ \"$1\" != msbuild ] || { echo 'bad log'; exit 1; }\n")
+	s.script("repo/global.json", `{ "test": { "runner": "Microsoft.Testing.Platform" } }`)
+	r := s.baton("dotnet", "test")
+	contains(t, r.stderr, "cannot read the build timings: convert the binary log: exit status 1: bad log")
+	equal(t, "exit code", r.code, 0)
+	equal(t, "saved runs", len(s.runs()), 1)
+}
+
 func TestUnreadableBuildTimingsAreReported(t *testing.T) {
 	s := newSandbox(t)
 	s.script("bin/dotnet", "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in -flp9:LogFile=*) "+

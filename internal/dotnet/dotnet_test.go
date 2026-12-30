@@ -77,18 +77,28 @@ func TestTuningOptions(t *testing.T) {
 }
 
 func TestPerformanceLogIsOnlyAddedWhereMSBuildReadsIt(t *testing.T) {
-	const added = "-flp9:LogFile=f;Verbosity=quiet;PerformanceSummary"
-	for line, want := range map[string]string{
-		"dotnet build X":       "dotnet build X " + added,
-		"/x/dotnet build X":    "/x/dotnet build X " + added,
-		"dotnet test X -- A=1": "dotnet test X " + added + " -- A=1",
-		"dotnet test a.dll":    "dotnet test a.dll",
-		"dotnet ef update":     "dotnet ef update",
-		"just build":           "just build",
-		"dotnet":               "dotnet",
+	const summary = " -flp9:LogFile=/t/performance.log;Verbosity=quiet;PerformanceSummary"
+	const binary = " -bl:/t/performance.binlog"
+	vsTest, testingPlatform := t.TempDir(), t.TempDir()
+	config := []byte(`{ "test": { "runner": "Microsoft.Testing.Platform" } }`)
+	if err := os.WriteFile(filepath.Join(testingPlatform, "global.json"), config, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ folder, line, want string }{
+		{vsTest, "dotnet build X", "dotnet build X" + summary},
+		{vsTest, "/x/dotnet build X", "/x/dotnet build X" + summary},
+		{vsTest, "dotnet test X -- A=1", "dotnet test X" + summary + " -- A=1"},
+		{vsTest, "dotnet test a.dll", "dotnet test a.dll"},
+		{vsTest, "dotnet ef update", "dotnet ef update"},
+		{vsTest, "just build", "just build"},
+		{vsTest, "dotnet", "dotnet"},
+		{testingPlatform, "dotnet build X", "dotnet build X" + summary},
+		{testingPlatform, "dotnet test X -- -bl", "dotnet test X" + binary + " -- -bl"},
+		{testingPlatform, "dotnet test X -bl:mine", "dotnet test X -bl:mine"},
+		{testingPlatform, "dotnet test a.dll", "dotnet test a.dll"},
 	} {
-		if got := strings.Join(WithPerformanceLog(strings.Fields(line), "f"), " "); got != want {
-			t.Errorf("%s: got %s", line, got)
+		if got := strings.Join(LogPerformance(strings.Fields(c.line), c.folder, "/t").Command, " "); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.line, got, c.want)
 		}
 	}
 }
