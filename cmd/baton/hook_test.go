@@ -90,6 +90,47 @@ func TestUnqueuedBuildAfterTime(t *testing.T) {
 	}
 }
 
+func TestUnqueuedBuildAfterWrapperOptions(t *testing.T) {
+	for line, want := range map[string]string{
+		`/usr/bin/time -o out.txt dotnet build`:            "build",
+		`/usr/bin/time -lo out.txt dotnet build`:           "build",
+		`/usr/bin/time -oout.txt dotnet build`:             "build",
+		`sudo -nu me FOO=1 dotnet build`:                   "build",
+		`sudo --user=me dotnet build`:                      "build",
+		`env -i -u X FOO=1 dotnet build`:                   "build",
+		`env -S "dotnet build"`:                            "build",
+		`nice -n 5 dotnet build`:                           "build",
+		`nice -5 dotnet build`:                             "build",
+		`timeout --signal KILL -k 5 10 dotnet build`:       "build",
+		`xargs -n 1 -P4 dotnet build`:                      "build",
+		`xargs -I {} sh -c "dotnet build {}"`:              "build",
+		`stdbuf -oL -e 0 dotnet build`:                     "build",
+		`caffeinate -dit 60 dotnet build`:                  "build",
+		`exec -a name dotnet build`:                        "build",
+		`command -p dotnet build`:                          "build",
+		`nohup -- dotnet build`:                            "build",
+		`sudo nice -n 5 timeout 10 dotnet build`:           "build",
+		`sudo --unknown value dotnet build`:                "build",
+		`sudo grep "dotnet build" f`:                       "",
+		`sudo -u me grep "dotnet build" f`:                 "",
+		`sudo --user me -- grep "dotnet build" f`:          "",
+		`/usr/bin/time -o out.txt grep "dotnet build" f`:   "",
+		`env -u X FOO=1 grep "dotnet build" f`:             "",
+		`nice -n 5 grep "dotnet build" f`:                  "",
+		`timeout -s KILL 5 grep "dotnet build" f`:          "",
+		`timeout --foreground 5 grep "dotnet build" f`:     "",
+		`xargs -0 -n 1 grep "dotnet build"`:                "",
+		`caffeinate -i git commit -m "dotnet build works"`: "",
+		`sudo -u me baton dotnet build`:                    "",
+		`sudo -u`:                                          "",
+		`timeout`:                                          "",
+	} {
+		if got, _ := unqueuedBuild(line); got != want {
+			t.Errorf("%q: got %q, want %q", line, got, want)
+		}
+	}
+}
+
 func TestHookOutput(t *testing.T) {
 	run := func(tool, command string) string {
 		t.Helper()
