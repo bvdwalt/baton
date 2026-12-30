@@ -10,7 +10,10 @@ import (
 	"strings"
 )
 
-var sdkVersion = regexp.MustCompile(`"version"\s*:\s*"((\d+)\.\d+)\.`)
+var (
+	sdkVersion      = regexp.MustCompile(`"version"\s*:\s*"((\d+)\.\d+)\.`)
+	testingPlatform = regexp.MustCompile(`(?i)"runner"\s*:\s*"Microsoft\.Testing\.Platform"`)
+)
 
 func SDKEnvironment(folder string) (map[string]string, error) {
 	file, version, major := wantedSDK(folder)
@@ -32,17 +35,27 @@ func SDKEnvironment(folder string) (map[string]string, error) {
 }
 
 func wantedSDK(folder string) (file, version, major string) {
+	file, text := globalJSON(folder)
+	if match := sdkVersion.FindStringSubmatch(text); match != nil {
+		return file, match[1], match[2]
+	}
+	return file, "", ""
+}
+
+func usesTestingPlatform(folder string) bool {
+	_, text := globalJSON(folder)
+	return testingPlatform.MatchString(text)
+}
+
+func globalJSON(folder string) (file, text string) {
 	for {
 		file = filepath.Join(folder, "global.json")
 		if text, err := os.ReadFile(file); err == nil {
-			if match := sdkVersion.FindStringSubmatch(string(text)); match != nil {
-				return file, match[1], match[2]
-			}
-			return file, "", ""
+			return file, string(text)
 		}
 		parent := filepath.Dir(folder)
 		if parent == folder {
-			return "", "", ""
+			return "", ""
 		}
 		folder = parent
 	}

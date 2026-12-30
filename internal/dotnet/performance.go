@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -30,21 +32,73 @@ var (
 	summaryRow    = regexp.MustCompile(`^\s*(\d+) ms\s+(\S+)\s+(\d+) calls`)
 )
 
-func WithPerformanceLog(command []string, file string) []string {
+type PerformanceLog struct {
+	Command    []string
+	usesBinary bool
+	binary     string
+	summary    string
+}
+
+func LogPerformance(command []string, folder, temporary string) PerformanceLog {
+	log := PerformanceLog{
+		Command: command,
+		binary:  filepath.Join(temporary, "performance.binlog"),
+		summary: filepath.Join(temporary, "performance.log"),
+	}
 	runsDLL := slices.ContainsFunc(command, func(arg string) bool { return strings.HasSuffix(arg, ".dll") })
 	if len(command) < 2 || !Is(command) || !slices.Contains(msbuildVerbs, command[1]) || runsDLL {
-		return command
+		return log
+	}
+	option := writeSummary(log.summary)
+	if command[1] == "test" && usesTestingPlatform(folder) {
+		if writesBinaryLog(command) {
+			return log
+		}
+		log.usesBinary = true
+		// Adding ProjectImports=None makes .NET SDK 10.0.405 leave the build out of the log.
+		option = "-bl:" + log.binary
 	}
 	end := len(command)
 	if i := slices.Index(command, "--"); i >= 0 {
 		end = i
 	}
-	return slices.Insert(slices.Clone(command), end,
-		fmt.Sprintf("-flp9:LogFile=%s;Verbosity=quiet;PerformanceSummary", file))
+	log.Command = slices.Insert(slices.Clone(command), end, option)
+	return log
 }
 
-func ReadPerformance(file string) (Performance, error) {
-	text, err := os.ReadFile(file)
+func writeSummary(file string) string {
+	return fmt.Sprintf("-flp9:LogFile=%s;Verbosity=quiet;PerformanceSummary", file)
+}
+
+func writesBinaryLog(command []string) bool {
+	_, tuning := splitTuning(command)
+	return slices.ContainsFunc(tuning, func(o option) bool { return o.name == "bl" || o.name == "binarylogger" })
+}
+
+func (l PerformanceLog) WrittenByBuild() string {
+	if l.usesBinary {
+		return l.binary
+	}
+	return l.summary
+}
+
+func (l PerformanceLog) SummarizeBinaryLog(dotnetPath string, env []string) error {
+	if !l.usesBinary {
+		return nil
+	}
+	if _, err := os.Stat(l.binary); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	cmd := exec.Command(dotnetPath, "msbuild", l.binary, "-noConsoleLogger", "-nologo", writeSummary(l.summary))
+	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("convert the binary log: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (l PerformanceLog) Read() (Performance, error) {
+	text, err := os.ReadFile(l.summary)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Performance{}, err
 	}

@@ -274,7 +274,7 @@ func (r request) run(t *turn) (finished store.Run, performance dotnet.Performanc
 		return finished, performance, err
 	}
 	defer func() { _ = os.RemoveAll(temporary) }()
-	log := filepath.Join(temporary, "performance.log")
+	log := dotnet.LogPerformance(r.command, t.folder, temporary)
 
 	finished = store.Run{
 		Started: store.FormatStarted(time.Now()), Key: t.key, Command: shellquote.Join(r.command), Label: r.label,
@@ -285,9 +285,9 @@ func (r request) run(t *turn) (finished store.Run, performance dotnet.Performanc
 	if err := t.place.Run(); err != nil {
 		return finished, performance, err
 	}
-	watch := newRunWatch(t.place, r.lane, log, t.folder)
-	result, err := launch(t.place, append(env, activeLaneVariable+"="+string(r.lane)), path,
-		dotnet.WithPerformanceLog(r.command, log), t.signals, watch.start)
+	watch := newRunWatch(t.place, r.lane, log.WrittenByBuild(), t.folder)
+	result, err := launch(t.place, append(env, activeLaneVariable+"="+string(r.lane)), path, log.Command, t.signals,
+		watch.start)
 	watch.stop(&finished)
 	if err != nil {
 		return finished, performance, err
@@ -295,7 +295,12 @@ func (r request) run(t *turn) (finished store.Run, performance dotnet.Performanc
 	finished.ExitCode, finished.Interrupted = result.ExitCode, result.Interrupted
 	finished.Took, finished.CPU = result.Took, result.CPU
 	finished.PowerEnd = power.Source()
-	performance, err = dotnet.ReadPerformance(log)
+	if !result.Interrupted {
+		err = log.SummarizeBinaryLog(path, env)
+	}
+	if err == nil {
+		performance, err = log.Read()
+	}
 	if err != nil {
 		say("cannot read the build timings: %v", err)
 	}
