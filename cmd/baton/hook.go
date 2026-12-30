@@ -56,11 +56,41 @@ var (
 	shellKeywords = []string{"if", "then", "elif", "else", "while", "until", "do", "!", "{"}
 	shells        = []string{"bash", "sh", "zsh", "dash", "fish"}
 	helpOptions   = []string{"--help", "-h", "-?"}
-	wrappers      = []string{
-		"caffeinate", "command", "env", "exec", "nice", "nohup", "stdbuf", "sudo", "timeout", "xargs",
-	}
 	commandLookup = []string{"-v", "-V"}
 )
+
+type wrapper struct {
+	flags            string
+	valueOptions     string
+	longFlags        []string
+	longValueOptions []string
+	operands         int
+}
+
+var wrappers = map[string]wrapper{
+	"caffeinate": {flags: "dimsu", valueOptions: "tw"},
+	"command":    {flags: "p"},
+	"env":        {flags: "0iv", valueOptions: "CPu"},
+	"exec":       {flags: "cl", valueOptions: "a"},
+	"nice":       {valueOptions: "n"},
+	"nohup":      {},
+	"stdbuf":     {valueOptions: "eio"},
+	"sudo": {
+		flags:            "ABEHNPSbikns",
+		valueOptions:     "CDRTUghpu",
+		longFlags:        []string{"background", "login", "non-interactive", "preserve-env", "set-home", "shell", "stdin"},
+		longValueOptions: []string{"chdir", "group", "host", "prompt", "user"},
+	},
+	"time": {flags: "ahlp", valueOptions: "o"},
+	"timeout": {
+		flags:            "fpv",
+		valueOptions:     "ks",
+		longFlags:        []string{"foreground", "preserve-status", "verbose"},
+		longValueOptions: []string{"kill-after", "signal"},
+		operands:         1,
+	},
+	"xargs": {flags: "0oprtx", valueOptions: "EIJLPRSns"},
+}
 
 func unqueuedBuild(line string) (verb string, found bool) {
 	for _, words := range shellCommands(line) {
@@ -80,16 +110,16 @@ func inspectCommand(words []string) (verb string, found bool) {
 	}
 
 	name, args := filepath.Base(words[0]), words[1:]
+	wrapper, wraps := wrappers[name]
 	switch {
-	case name == "time":
-		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-			args = args[1:]
-		}
-		return inspectCommand(args)
 	case name == "command" && len(args) > 0 && slices.Contains(commandLookup, args[0]):
 		return "", false
-	case slices.Contains(wrappers, name):
-		return inspectWrapped(args)
+	case wraps:
+		remaining, allOptionsKnown := wrapper.skipArguments(args)
+		if !allOptionsKnown {
+			return inspectEveryWord(remaining)
+		}
+		return inspectCommand(remaining)
 	case slices.Contains(shells, name):
 		i := slices.IndexFunc(args, runsString.MatchString)
 		if i >= 0 && i+1 < len(args) {
@@ -105,8 +135,45 @@ func inspectCommand(words []string) (verb string, found bool) {
 
 func isHelpOption(arg string) bool { return slices.Contains(helpOptions, arg) }
 
-// A wrapper's options may take values, so any word that could start a build counts. This can deny a harmless command.
-func inspectWrapped(args []string) (verb string, found bool) {
+func (w wrapper) skipArguments(args []string) (remaining []string, allOptionsKnown bool) {
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		option := args[0]
+		if option == "--" {
+			args = args[1:]
+			break
+		}
+		valueFollows, known := w.parseOption(option)
+		if !known {
+			return args, false
+		}
+		args = args[1:]
+		if valueFollows && len(args) > 0 {
+			args = args[1:]
+		}
+	}
+	return args[min(w.operands, len(args)):], true
+}
+
+func (w wrapper) parseOption(option string) (valueFollows, known bool) {
+	if long, isLong := strings.CutPrefix(option, "--"); isLong {
+		name, _, hasValue := strings.Cut(long, "=")
+		takesValue := slices.Contains(w.longValueOptions, name)
+		return takesValue && !hasValue, takesValue || slices.Contains(w.longFlags, name)
+	}
+	letters := option[1:]
+	for i, letter := range letters {
+		if strings.ContainsRune(w.valueOptions, letter) {
+			return i == len(letters)-1, true
+		}
+		if !strings.ContainsRune(w.flags, letter) {
+			return false, false
+		}
+	}
+	return false, true
+}
+
+// An unknown option may take a value, so any word that could start a build counts. This can deny a harmless command.
+func inspectEveryWord(args []string) (verb string, found bool) {
 	for i, arg := range args {
 		if name := filepath.Base(arg); name == "baton" || name == shortName {
 			return "", false
@@ -125,5 +192,6 @@ func inspectWrapped(args []string) (verb string, found bool) {
 
 func startsCommand(word string) bool {
 	name := filepath.Base(word)
-	return name == dotnet.Name || name == "eval" || slices.Contains(shells, name) || slices.Contains(wrappers, name)
+	_, wraps := wrappers[name]
+	return wraps || name == dotnet.Name || name == "eval" || slices.Contains(shells, name)
 }
