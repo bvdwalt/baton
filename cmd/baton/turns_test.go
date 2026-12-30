@@ -49,6 +49,56 @@ func TestShorterRunGoesFirst(t *testing.T) {
 	contains(t, s.baton("queue").stdout, "the queue is empty")
 }
 
+func TestOnlyAComparisonKeepsItsTurnBetweenRounds(t *testing.T) {
+	for name, c := range map[string]struct {
+		options []string
+		want    []string
+	}{
+		"comparison": {[]string{"--a", "one=", "--b", "two=", "--times", "2"}, []string{"sh work", "sh work", "sh work", "sh work", "true"}},
+		"times":      {[]string{"--times", "2"}, []string{"sh work", "true", "sh work"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.earlierRun("sh work", time.Minute)
+			s.earlierRun("true", time.Millisecond)
+			s.script("repo/work", "sleep 1")
+			rounds := s.start(append(c.options, "sh", "work")...)
+			s.awaitState(rounds, queue.Running)
+			short := s.start("true")
+			equal(t, "exit code", rounds.wait(), 0)
+			equal(t, "exit code", short.wait(), 0)
+			equal(t, "order", s.commands()[2:], c.want)
+		})
+	}
+}
+
+func TestQueueShowsTheTimeForTheRemainingRounds(t *testing.T) {
+	s := newSandbox(t)
+	s.earlierRun("sh work", 10*time.Second)
+	s.script("repo/work", "read line < gate")
+	gate := filepath.Join(s.repo, "gate")
+	check(t, syscall.Mkfifo(gate, 0o600))
+	p := s.start("--a", "one=", "--b", "two=", "--times", "2", "sh", "work")
+	for _, want := range []string{"~40.0s", "~30.0s", "~20.0s", "~10.0s"} {
+		s.eventually(want, func() bool { return strings.Contains(s.baton("queue").stdout, want+" (earlier runs)") })
+		check(t, os.WriteFile(gate, []byte("go\n"), 0o600))
+	}
+	equal(t, "exit code", p.wait(), 0)
+}
+
+func TestComparisonWaitsForDotnetStartedBetweenRounds(t *testing.T) {
+	s := newSandbox(t)
+	s.script("repo/work", "echo '123 1 dotnet build other' > ../processes")
+	p := s.start("--a", "one=", "--b", "two=", "--times", "1", "sh", "work")
+	s.eventually("it says what it waits for", func() bool { return strings.Contains(p.stderr(), "without baton") })
+	equal(t, "saved runs", len(s.runs()), 1)
+	contains(t, s.baton("queue").stdout, "preparing")
+	s.script("repo/work", "")
+	s.processes("")
+	equal(t, "exit code", p.wait(), 0)
+	equal(t, "saved runs", len(s.runs()), 2)
+}
+
 func TestWaitingIsInNoTiming(t *testing.T) {
 	s := newSandbox(t)
 	holder := s.start("sleep", "2.5")

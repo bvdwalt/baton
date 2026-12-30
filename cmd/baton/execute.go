@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/jigsmiths/baton/internal/dotnet"
 	"github.com/jigsmiths/baton/internal/power"
@@ -117,125 +120,194 @@ func variable(env []string, name string) string {
 	return ""
 }
 
-func (r request) execute() (err error) {
+type turn struct {
+	place   *queue.Place
+	signals <-chan os.Signal
+	env     []string
+	folder  string
+	repo    string
+	project string
+	key     string
+
+	waitingSince time.Time
+	runsLeft     int
+	timePerRun   time.Duration
+}
+
+func (r request) execute() error {
 	signals, stop := process.StopSignals()
 	defer stop()
-
-	env, err := environment(r.lane)
+	t, err := r.takeTurn(signals, 1)
 	if err != nil {
 		return err
 	}
-	if _, err := lookPath(r.command[0], env); err != nil {
+	finished, performance, err := r.run(t)
+	busy, leaveErr := t.place.Leave()
+	if err != nil {
+		return errors.Join(err, leaveErr)
+	}
+	if leaveErr != nil {
+		say("could not leave the queue: %v", leaveErr)
+	}
+	finished.Busy = laneNames(busy)
+	return save(finished, performance)
+}
+
+func (r request) compare(variants []variant, rounds int, out io.Writer) error {
+	signals, stop := process.StopSignals()
+	defer stop()
+	r.comparison = sql.Null[string]{V: uuid.NewString(), Valid: true}
+	t, err := r.takeTurn(signals, rounds*len(variants))
+	if err != nil {
 		return err
+	}
+	for round := range rounds {
+		for _, v := range variants {
+			r.label, r.switchTo = v.label, v.switchTo
+			if err := r.runAndSave(t); err != nil {
+				_, leaveErr := t.place.Leave()
+				say("comparison stopped in round %d of %d at %q", round+1, rounds, v.label.V)
+				return errors.Join(err, leaveErr, r.showComparison(out))
+			}
+		}
+	}
+	if _, err := t.place.Leave(); err != nil {
+		say("could not leave the queue: %v", err)
+	}
+	return r.showComparison(out)
+}
+
+func (r request) runAndSave(t *turn) error {
+	finished, performance, err := r.run(t)
+	if err != nil {
+		return err
+	}
+	return errors.Join(save(finished, performance), t.place.Prepare(t.expected()))
+}
+
+func (r request) showComparison(out io.Writer) error {
+	return withStore(func(s *store.Store) error { return comparisonImpact(out, s, r.comparison.V) })
+}
+
+func (r request) takeTurn(signals <-chan os.Signal, runs int) (*turn, error) {
+	env, err := environment(r.lane)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := lookPath(r.command[0], env); err != nil {
+		return nil, err
 	}
 	folder, err := workingFolder()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	repo := checkout(folder)
-	project := projectFolder(repo)
-	key := comparisonKey(r.command, r.before, folder, repo)
+	t := &turn{signals: signals, env: env, folder: folder, repo: repo, project: projectFolder(repo),
+		key: comparisonKey(r.command, r.before, folder, repo), runsLeft: runs}
 	stateFolder, err := home()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	q, err := queue.Open(stateFolder)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	expected := estimate(r.command, project, key)
+	expected := estimate(r.command, t.project, t.key)
+	t.timePerRun = expected.Took
 	joined := time.Now()
-	place, err := q.Join(queue.Ticket{
+	t.waitingSince = joined
+	t.place, err = q.Join(queue.Ticket{
 		PID: os.Getpid(), State: queue.Waiting, Lane: r.lane, Command: shellquote.Join(r.command), Folder: folder,
-		Joined: joined, Since: joined, Expected: expected.Took, Source: expected.Source,
+		Joined: joined, Since: joined, Expected: t.expected(), Source: expected.Source,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	left := false
-	leave := func() ([]queue.Lane, error) {
-		left = true
-		return place.Leave()
+	if err := waitForTurn(t.place, signals); err != nil {
+		_, leaveErr := t.place.Leave()
+		return nil, errors.Join(err, leaveErr)
 	}
+	return t, nil
+}
+
+func (t *turn) expected() time.Duration { return time.Duration(t.runsLeft) * t.timePerRun }
+
+func (r request) run(t *turn) (finished store.Run, performance dotnet.Performance, err error) {
 	defer func() {
-		if !left {
-			_, leaveErr := leave()
-			err = errors.Join(err, leaveErr)
-		}
+		t.runsLeft--
+		t.waitingSince = time.Now()
 	}()
-
-	if err := waitForTurn(place, r.lane, signals); err != nil {
-		return err
+	if err := waitForOutsideDotnet(r.lane, t.signals); err != nil {
+		return finished, performance, err
 	}
-	waited := time.Since(joined)
-
-	if err := place.Prepare(); err != nil {
-		return err
+	waited := time.Since(t.waitingSince)
+	if err := t.place.Prepare(t.expected()); err != nil {
+		return finished, performance, err
 	}
 	for _, setup := range []string{r.switchTo, r.before} {
 		if setup == "" {
 			continue
 		}
-		result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), "/bin/sh",
-			[]string{"sh", "-c", setup}, signals, func(int) {})
+		result, err := launch(t.place, append(t.env, activeLaneVariable+"="+string(r.lane)), "/bin/sh",
+			[]string{"sh", "-c", setup}, t.signals, func(int) {})
 		if err != nil {
-			return err
+			return finished, performance, err
 		}
 		if result.ExitCode != 0 {
 			say("'%s' failed with exit code %d", setup, result.ExitCode)
-			return exitError(result.ExitCode)
+			return finished, performance, exitError(result.ExitCode)
 		}
 	}
 
 	// A variant can have another global.json.
-	if env, err = environment(r.lane); err != nil {
-		return err
+	env, err := environment(r.lane)
+	if err != nil {
+		return finished, performance, err
 	}
 	path, err := lookPath(r.command[0], env)
 	if err != nil {
-		return err
+		return finished, performance, err
 	}
 	temporary, err := os.MkdirTemp("", "baton-")
 	if err != nil {
-		return err
+		return finished, performance, err
 	}
 	defer func() { _ = os.RemoveAll(temporary) }()
 	log := filepath.Join(temporary, "performance.log")
 
-	saved := store.Run{
-		Started: store.FormatStarted(time.Now()), Key: key, Command: shellquote.Join(r.command), Label: r.label,
-		Repo: repo, ProjectFolder: project, Branch: git("branch", "--show-current"),
+	finished = store.Run{
+		Started: store.FormatStarted(time.Now()), Key: t.key, Command: shellquote.Join(r.command), Label: r.label,
+		Repo: t.repo, ProjectFolder: t.project, Branch: git("branch", "--show-current"),
 		SHA: git("rev-parse", "--short", "HEAD"), Dirty: changedFiles(), Waited: waited, Load: load(),
 		Power: power.Source(), Comparison: r.comparison, Queue: sql.Null[string]{V: string(r.lane), Valid: true},
 	}
-	if err := place.Run(); err != nil {
-		return err
+	if err := t.place.Run(); err != nil {
+		return finished, performance, err
 	}
-	watch := newRunWatch(place, r.lane, log, folder)
-	result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), path,
-		dotnet.WithPerformanceLog(r.command, log), signals, watch.start)
-	watch.stop(&saved)
+	watch := newRunWatch(t.place, r.lane, log, t.folder)
+	result, err := launch(t.place, append(env, activeLaneVariable+"="+string(r.lane)), path,
+		dotnet.WithPerformanceLog(r.command, log), t.signals, watch.start)
+	watch.stop(&finished)
 	if err != nil {
-		return err
+		return finished, performance, err
 	}
-	saved.ExitCode, saved.Interrupted = result.ExitCode, result.Interrupted
-	saved.Took, saved.CPU = result.Took, result.CPU
-	saved.PowerEnd = power.Source()
-	busy, err := leave()
-	if err != nil {
-		say("could not leave the queue: %v", err)
-	}
-	saved.Busy = laneNames(busy)
-	performance, err := dotnet.ReadPerformance(log)
+	finished.ExitCode, finished.Interrupted = result.ExitCode, result.Interrupted
+	finished.Took, finished.CPU = result.Took, result.CPU
+	finished.PowerEnd = power.Source()
+	performance, err = dotnet.ReadPerformance(log)
 	if err != nil {
 		say("cannot read the build timings: %v", err)
 	}
-	if err := withStore(func(s *store.Store) error { return saveAndReport(s, saved, performance) }); err != nil {
+	return finished, performance, nil
+}
+
+func save(finished store.Run, performance dotnet.Performance) error {
+	if err := withStore(func(s *store.Store) error { return saveAndReport(s, finished, performance) }); err != nil {
 		say("could not save this run: %v", err)
 	}
-	if result.ExitCode != 0 {
-		return exitError(result.ExitCode)
+	if finished.ExitCode != 0 {
+		return exitError(finished.ExitCode)
 	}
 	return nil
 }
@@ -256,16 +328,16 @@ func launch(place *queue.Place, env []string, path string, args []string, signal
 	})
 }
 
-func waitForTurn(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) error {
-	pause := func(d time.Duration) error {
-		select {
-		case s := <-signals:
-			return exitError(process.InterruptedBy(s).ExitCode)
-		case <-time.After(d):
-			return nil
-		}
+func pause(d time.Duration, signals <-chan os.Signal) error {
+	select {
+	case s := <-signals:
+		return exitError(process.InterruptedBy(s).ExitCode)
+	case <-time.After(d):
+		return nil
 	}
+}
 
+func waitForTurn(place *queue.Place, signals <-chan os.Signal) error {
 	announced := map[string]bool{}
 	announce := func(kind, format string, args ...any) {
 		if !announced[kind] {
@@ -279,7 +351,7 @@ func waitForTurn(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) 
 			return err
 		}
 		if len(blockers) == 0 {
-			break
+			return nil
 		}
 		if first := blockers[0]; first.State == queue.Leftover {
 			for _, command := range first.Started {
@@ -295,11 +367,14 @@ func waitForTurn(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) 
 					duration(time.Since(other.QuietSince)), other.Command, stalledAdvice(other.PID, other.Folder))
 			}
 		}
-		if err := pause(turnInterval); err != nil {
+		if err := pause(turnInterval, signals); err != nil {
 			return err
 		}
 	}
+}
 
+func waitForOutsideDotnet(lane queue.Lane, signals <-chan os.Signal) error {
+	announced := false
 	for lane.Conflicts(queue.Dotnet) {
 		processes, err := process.ListWithoutBuildServers()
 		if err != nil {
@@ -310,8 +385,11 @@ func waitForTurn(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) 
 		if !found {
 			return nil
 		}
-		announce("outside", "waiting for dotnet started without baton, pid %d: %.*s", build.PID, shownArguments, build.Args)
-		if err := pause(outsideRecheck); err != nil {
+		if !announced {
+			say("waiting for dotnet started without baton, pid %d: %.*s", build.PID, shownArguments, build.Args)
+			announced = true
+		}
+		if err := pause(outsideRecheck, signals); err != nil {
 			return err
 		}
 	}

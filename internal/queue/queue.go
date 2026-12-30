@@ -128,8 +128,8 @@ func (p *Place) TryTurn() (blockers []Ticket, err error) {
 	return blockers, err
 }
 
-func (p *Place) Prepare() error {
-	return p.update(func(t *Ticket) { t.State, t.Since = Preparing, time.Now() })
+func (p *Place) Prepare(expected time.Duration) error {
+	return p.update(func(t *Ticket) { t.State, t.Since, t.Expected = Preparing, time.Now(), expected })
 }
 
 // Run also notes, on both tickets, which other lanes are running now.

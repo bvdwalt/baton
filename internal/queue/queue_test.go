@@ -183,7 +183,7 @@ func TestATicketIsNeverMissedWhileItIsRewritten(t *testing.T) {
 				stopped <- nil
 				return
 			default:
-				if err := p.Prepare(); err != nil {
+				if err := p.Prepare(time.Minute); err != nil {
 					stopped <- err
 					return
 				}
