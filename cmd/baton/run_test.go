@@ -31,16 +31,6 @@ func TestOutputExitCodeAndMetrics(t *testing.T) {
 	equal(t, "load is known", run.Load.Valid, true)
 }
 
-func TestShortNameRunsDotnet(t *testing.T) {
-	s := newSandbox(t)
-	contains(t, s.runAs("dn", "build", "X").stdout, "fake 99.0 build X")
-	contains(t, s.runAs("dn", "--", "echo", "hi").stdout, "hi")
-	contains(t, s.runAs("dn", "--version").stdout, "fake 99.0 --version")
-	contains(t, s.runAs("dn", "history").stdout, "dotnet build X")
-	contains(t, s.runAs("dn", "--help").stdout, "Called as 'dn'")
-	equal(t, "commands", s.commands(), []string{"dotnet build X", "echo hi"})
-}
-
 func TestDoubleDashRunsACommandNamedLikeAReport(t *testing.T) {
 	s := newSandbox(t)
 	s.script("bin/show", "#!/bin/sh\necho \"shown $1\"\n")
@@ -92,7 +82,7 @@ func TestInterruptedRunIsNotASuccess(t *testing.T) {
 
 func TestIgnoredSignalsStayIgnored(t *testing.T) {
 	s := newSandbox(t)
-	cmd := s.command("baton")
+	cmd := s.command()
 	script := "trap '' HUP; '" + cmd.Path + "' sh -c 'echo $$ > started; sleep 1; echo done > finished'"
 	cmd.Path, cmd.Args = "/bin/sh", []string{"sh", "-c", script}
 	check(t, cmd.Start())

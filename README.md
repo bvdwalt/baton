@@ -15,8 +15,7 @@ baton runs builds and other commands one at a time, saves how long each one took
 You need Go and [just](https://github.com/casey/just).
 
 ```sh
-just install                    # builds into ~/.local/bin
-ln -s baton ~/.local/bin/dn     # optional: 'dn build' is short for 'baton dotnet build'
+just install     # builds into ~/.local/bin
 ```
 
 ## Use

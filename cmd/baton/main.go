@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/jigsmiths/baton/internal/db"
-	"github.com/jigsmiths/baton/internal/dotnet"
 	"github.com/jigsmiths/baton/internal/queue"
 	"github.com/jigsmiths/baton/internal/store"
 )
@@ -22,7 +21,6 @@ var version = "dev"
 const (
 	usageExit     = 2
 	defaultRounds = 5
-	shortName     = "dn"
 )
 
 const usage = `baton runs commands one at a time, saves how long each one took, and compares the timings.
@@ -98,7 +96,6 @@ that run ends. baton does not save these runs and refuses --try, --times, --befo
 commands that keep running, such as 'npm run dev', without baton. baton does not notice the builds of 'dotnet watch'. It
 uses the SDK that global.json asks for.
 
-Called as 'dn', baton adds 'dotnet' in front: 'dn build X'. Use 'dn -- just build' for another command.
 Data is in ~/.local/state/baton (override with BATON_HOME).
 `
 
@@ -111,7 +108,7 @@ type usageError string
 func (e usageError) Error() string { return string(e) }
 
 func main() {
-	err := run(filepath.Base(os.Args[0]), os.Args[1:], os.Stdout)
+	err := run(os.Args[1:], os.Stdout)
 	var exit exitError
 	var wrongUse usageError
 	switch {
@@ -136,7 +133,7 @@ var reports = map[string]func(io.Writer, *store.Store, []string) error{
 	"limit": showOrSetLimit,
 }
 
-func run(name string, args []string, out io.Writer) error {
+func run(args []string, out io.Writer) error {
 	o, args, err := parseOptions(args)
 	if err != nil {
 		return err
@@ -149,6 +146,9 @@ func run(name string, args []string, out io.Writer) error {
 	case "-h", "--help", "help":
 		_, err := fmt.Fprint(out, usage)
 		return err
+	case "version", "--version":
+		_, err := fmt.Fprintln(out, "baton", version)
+		return err
 	case "queue":
 		return showQueue(out, args[1:])
 	case "hook":
@@ -158,12 +158,6 @@ func run(name string, args []string, out io.Writer) error {
 	default:
 		if report, found := reports[first]; found {
 			return withStore(func(s *store.Store) error { return report(out, s, args[1:]) })
-		}
-		if name == shortName {
-			args = append([]string{dotnet.Name}, args...)
-		} else if first == "version" || first == "--version" {
-			_, err := fmt.Fprintln(out, "baton", version)
-			return err
 		}
 	}
 	if len(args) == 0 {

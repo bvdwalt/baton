@@ -76,9 +76,7 @@ func newSandbox(t *testing.T) *sandbox {
 	check(t, err)
 	bin := filepath.Join(dir, "bin")
 	check(t, os.Mkdir(bin, 0o755))
-	for _, name := range []string{"baton", shortName} {
-		check(t, os.Symlink(self, filepath.Join(bin, name)))
-	}
+	check(t, os.Symlink(self, filepath.Join(bin, "baton")))
 	s.installSDK("99.0", "bin")
 	s.processes("")
 	s.power("AC")
@@ -130,8 +128,8 @@ func (s *sandbox) power(source string) {
 	s.script("bin/pmset", "#!/bin/sh\necho \"Now drawing from '$(cat '"+s.dir+"/power') Power'\"\n")
 }
 
-func (s *sandbox) command(name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(filepath.Join(s.dir, "bin", name), args...)
+func (s *sandbox) command(args ...string) *exec.Cmd {
+	cmd := exec.Command(filepath.Join(s.dir, "bin", "baton"), args...)
 	cmd.Dir = s.repo
 	cmd.Env = append(cmd.Environ(), s.vars...)
 	// Without a terminal, baton cannot mistake a test's SIGINT for Ctrl-C.
@@ -145,9 +143,9 @@ type outcome struct {
 	code   int
 }
 
-func (s *sandbox) runAs(name string, args ...string) outcome {
+func (s *sandbox) baton(args ...string) outcome {
 	s.t.Helper()
-	cmd := s.command(name, args...)
+	cmd := s.command(args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -156,11 +154,6 @@ func (s *sandbox) runAs(name string, args ...string) outcome {
 		s.t.Fatal(err)
 	}
 	return outcome{stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()}
-}
-
-func (s *sandbox) baton(args ...string) outcome {
-	s.t.Helper()
-	return s.runAs("baton", args...)
 }
 
 type background struct {
@@ -182,7 +175,7 @@ func (s *sandbox) start(args ...string) *background {
 	// Not a pipe: Wait would then also wait for a command that outlives baton.
 	log, err := os.CreateTemp(s.dir, "stderr-")
 	check(s.t, err)
-	b := &background{Cmd: s.command("baton", args...), s: s, log: log, ended: make(chan struct{})}
+	b := &background{Cmd: s.command(args...), s: s, log: log, ended: make(chan struct{})}
 	b.Stderr = log
 	check(s.t, b.Start())
 	check(s.t, log.Close())
