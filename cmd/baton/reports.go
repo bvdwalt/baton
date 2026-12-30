@@ -18,7 +18,7 @@ import (
 
 const (
 	differentPower = "different power source"
-	busyQueue      = "another queue was busy"
+	busyRun        = "another run was busy"
 
 	latestRuns       = 25
 	enoughRuns       = 3
@@ -321,7 +321,7 @@ func against(baseline, runs []store.Run) string {
 		reasons = append(reasons, differentPower)
 	}
 	if slices.ContainsFunc(both, func(r store.Run) bool { return r.Busy.Valid }) {
-		reasons = append(reasons, busyQueue)
+		reasons = append(reasons, busyRun)
 	}
 	if len(reasons) > 0 {
 		verdict += " " + notComparable(reasons)
@@ -525,32 +525,59 @@ func showQueue(out io.Writer, args []string) error {
 	return printQueue(out, tickets, time.Now())
 }
 
+type moment struct {
+	in      time.Duration
+	unknown bool
+}
+
+func (m moment) compare(other moment) int {
+	switch {
+	case m.unknown == other.unknown:
+		return cmp.Compare(m.in, other.in)
+	case m.unknown:
+		return 1
+	}
+	return -1
+}
+
+func startOf(t queue.Ticket, earlier []queue.Ticket, ends []moment) moment {
+	var after, sharing []moment
+	slots := t.Limit
+	for i, other := range earlier {
+		switch {
+		case t.Excludes(other):
+			after = append(after, ends[i])
+		case t.Lane == other.Lane:
+			sharing = append(sharing, ends[i])
+			slots = min(slots, other.Limit)
+		}
+	}
+	if len(sharing) >= slots {
+		slices.SortFunc(sharing, moment.compare)
+		after = append(after, sharing[len(sharing)-slots])
+	}
+	return slices.MaxFunc(append(after, moment{}), moment.compare)
+}
+
 func printQueue(out io.Writer, tickets []queue.Ticket, now time.Time) error {
 	if len(tickets) == 0 {
 		_, err := fmt.Fprintln(out, "the queue is empty")
 		return err
 	}
 	rows := [][]string{{"PID", "STATE", "QUEUE", "FOR", "EXPECTED", "STARTS IN", "COMMAND", "FOLDER"}}
-	ends := make([]time.Duration, len(tickets))
-	late := make([]bool, len(tickets))
+	ends := make([]moment, len(tickets))
 	for i, t := range tickets {
 		starts := unknown
 		if t.State == queue.Waiting {
-			var startsIn time.Duration
-			for j, earlier := range tickets[:i] {
-				if t.Lane.Conflicts(earlier.Lane) {
-					startsIn = max(startsIn, ends[j])
-					late[i] = late[i] || late[j]
-				}
-			}
-			starts = "~" + duration(startsIn)
-			if late[i] {
+			start := startOf(t, tickets[:i], ends)
+			starts = "~" + duration(start.in)
+			if start.unknown {
 				starts = "unknown"
 			}
-			ends[i] = startsIn + t.Expected
+			ends[i] = moment{start.in + t.Expected, start.unknown}
 		} else {
-			ends[i] = t.Expected - now.Sub(t.Since)
-			late[i] = ends[i] < 0
+			left := t.Expected - now.Sub(t.Since)
+			ends[i] = moment{left, left < 0}
 		}
 		pid := t.PID
 		if t.State == queue.Leftover && len(t.Started) > 0 {

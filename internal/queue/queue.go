@@ -37,6 +37,8 @@ type Ticket struct {
 	Lane       Lane               `json:"lane"`
 	Command    string             `json:"command"`
 	Folder     string             `json:"folder"`
+	Checkout   string             `json:"checkout"`
+	Limit      int                `json:"limit"`
 	Joined     time.Time          `json:"joined"`
 	Since      time.Time          `json:"since"`
 	QuietSince time.Time          `json:"quiet_since"`
@@ -53,6 +55,43 @@ func (t Ticket) before(other Ticket) bool {
 }
 
 func (t Ticket) hasTurn() bool { return t.State != Waiting }
+
+func (t Ticket) Excludes(other Ticket) bool {
+	if t.Lane != other.Lane || t.Lane == Alone {
+		return t.Lane.Conflicts(other.Lane)
+	}
+	return t.sharesBuildOutput(other)
+}
+
+func (t Ticket) sharesBuildOutput(other Ticket) bool {
+	return t.Lane == other.Lane && t.Checkout == other.Checkout
+}
+
+func (t Ticket) blockers(others []found) []Ticket {
+	var blockers, sharing []Ticket
+	slots := t.Limit
+	for _, other := range others {
+		switch {
+		case !t.Lane.Conflicts(other.Lane), !other.hasTurn() && !other.before(t):
+		case t.Excludes(other.Ticket):
+			blockers = append(blockers, other.Ticket)
+		case !other.hasTurn() && other.waitsForItsCheckout(others):
+		default:
+			sharing = append(sharing, other.Ticket)
+			slots = min(slots, other.Limit)
+		}
+	}
+	if len(sharing) >= slots {
+		blockers = append(blockers, sharing...)
+	}
+	return blockers
+}
+
+func (t Ticket) waitsForItsCheckout(others []found) bool {
+	return slices.ContainsFunc(others, func(other found) bool {
+		return other.hasTurn() && t.sharesBuildOutput(other.Ticket)
+	})
+}
 
 type Queue struct{ folder string }
 
@@ -114,12 +153,7 @@ func (p *Place) TryTurn() (blockers []Ticket, err error) {
 		if err != nil {
 			return err
 		}
-		for _, other := range others {
-			if mine.Lane.Conflicts(other.Lane) && (other.hasTurn() || other.before(mine)) {
-				blockers = append(blockers, other.Ticket)
-			}
-		}
-		if len(blockers) > 0 {
+		if blockers = mine.blockers(others); len(blockers) > 0 {
 			return nil
 		}
 		mine.State, mine.Since = Next, time.Now()
@@ -132,7 +166,6 @@ func (p *Place) Prepare(expected time.Duration) error {
 	return p.update(func(t *Ticket) { t.State, t.Since, t.Expected = Preparing, time.Now(), expected })
 }
 
-// Run also notes, on both tickets, which other lanes are running now.
 func (p *Place) Run() error {
 	return p.queue.locked(func() error {
 		mine, err := read(p.file)
@@ -167,6 +200,36 @@ func (t *Ticket) addBusy(lane Lane) {
 	}
 }
 
+func (p *Place) NeighbourPIDs() (pids []int, err error) {
+	err = p.queue.locked(func() error {
+		mine, err := read(p.file)
+		if err != nil {
+			return err
+		}
+		others, err := p.others()
+		for _, other := range others {
+			if other.Lane != mine.Lane || !other.hasTurn() {
+				continue
+			}
+			pids = append(pids, other.PID)
+			for _, command := range other.Started {
+				pids = append(pids, command.PID)
+			}
+		}
+		return err
+	})
+	return pids, err
+}
+
+func (p *Place) OverlappedInLane() (overlapped bool, err error) {
+	err = p.queue.locked(func() error {
+		mine, err := read(p.file)
+		overlapped = slices.Contains(mine.Busy, mine.Lane)
+		return err
+	})
+	return overlapped, err
+}
+
 // Started saves which command to wait for if this baton is killed.
 func (p *Place) Started(command process.Identity) error {
 	return p.update(func(t *Ticket) { t.Started = []process.Identity{command} })
@@ -180,7 +243,6 @@ func (p *Place) Resume() error {
 	return p.update(func(t *Ticket) { t.State = Running })
 }
 
-// Leave returns the other lanes that were running at some moment during this run.
 func (p *Place) Leave() (busy []Lane, err error) {
 	err = p.queue.locked(func() error {
 		mine, err := read(p.file)
@@ -324,6 +386,7 @@ func write(file *os.File, t Ticket) error {
 }
 
 func read(file *os.File) (t Ticket, err error) {
+	t.Limit = DefaultLimit
 	// The decoder stops after the first value, so it ignores what a write without its truncate left behind.
 	err = json.NewDecoder(io.NewSectionReader(file, 0, 1<<20)).Decode(&t)
 	return t, err

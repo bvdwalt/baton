@@ -24,7 +24,8 @@ func open(t *testing.T) *Queue {
 
 func join(t *testing.T, q *Queue, lane Lane, command string, joined time.Time, expected time.Duration) *Place {
 	t.Helper()
-	p, err := q.Join(Ticket{PID: os.Getpid(), State: Waiting, Lane: lane, Command: command, Joined: joined, Expected: expected})
+	p, err := q.Join(Ticket{PID: os.Getpid(), State: Waiting, Lane: lane, Command: command, Limit: DefaultLimit,
+		Joined: joined, Expected: expected})
 	if err != nil {
 		t.Fatal(err)
 	}

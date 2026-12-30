@@ -130,6 +130,28 @@ func TestEstimate(t *testing.T) {
 	estimate(20*time.Second, "similar runs", "/x/dotnet build Y", "mains", "/x/dotnet", "build", "Y")
 	estimate(5*time.Minute, "a guess", "/x/dotnet test Y", "mains", "/x/dotnet", "test", "Y")
 	estimate(5*time.Minute, "a guess", "npm run test", "mains", "npm", "run", "test")
+
+	overlapped := func(command string, took time.Duration) {
+		t.Helper()
+		save(t, s, Run{ProjectFolder: "/r", Command: command, Key: command, Power: text("mains"), Took: took,
+			Busy: text("dotnet")})
+	}
+	overlapped("dotnet build X", 90*time.Second)
+	overlapped("dotnet pack Z", 50*time.Second)
+	estimate(15*time.Second, "earlier runs", "dotnet build X", "mains", "dotnet", "build", "X")
+	estimate(50*time.Second, "earlier runs", "dotnet pack Z", "mains", "dotnet", "pack", "Z")
+}
+
+func TestLimits(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "runs.db"))
+	for _, runs := range []int{2, 3} {
+		if err := s.SetLimit("dotnet", runs); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Limits(); err != nil || len(got) != 1 || got["dotnet"] != runs {
+			t.Errorf("got %v, %v, want %d", got, err, runs)
+		}
+	}
 }
 
 func TestLabels(t *testing.T) {

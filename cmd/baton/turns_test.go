@@ -135,7 +135,7 @@ func TestDifferentQueuesRunTogetherAndSaySo(t *testing.T) {
 		busy[r.Command] = r.Busy.V
 	}
 	equal(t, "busy queues", busy, map[string]string{"dotnet build": "npm", "npm run build": "dotnet", "true": ""})
-	contains(t, s.baton("dotnet", "build").stderr, "(another queue was busy: not comparable)")
+	contains(t, s.baton("dotnet", "build").stderr, "(another run was busy: not comparable)")
 	contains(t, s.baton("history").stdout, "BUSY")
 }
 
@@ -221,7 +221,8 @@ func TestPrintQueueEstimatesPerQueue(t *testing.T) {
 	} {
 		now := time.Now()
 		ticket := func(state queue.State, lane queue.Lane, command string) queue.Ticket {
-			return queue.Ticket{State: state, Lane: lane, Command: command, Since: now, Expected: time.Minute, Source: "x"}
+			return queue.Ticket{State: state, Lane: lane, Command: command, Limit: queue.DefaultLimit, Since: now,
+				Expected: time.Minute, Source: "x"}
 		}
 		running := ticket(queue.Running, queue.Dotnet, "a")
 		running.Since = now.Add(-c.runningFor)

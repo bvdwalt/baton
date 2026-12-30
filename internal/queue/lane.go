@@ -14,6 +14,8 @@ const (
 	NPM    Lane = "npm"
 )
 
+const DefaultLimit = 1
+
 var (
 	lanes    = map[string]Lane{"dotnet": Dotnet, "npm": NPM, "npx": NPM, "pnpm": NPM, "yarn": NPM}
 	laneName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)

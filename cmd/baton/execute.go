@@ -128,6 +128,7 @@ type turn struct {
 	repo    string
 	project string
 	key     string
+	limit   int
 
 	waitingSince time.Time
 	runsLeft     int
@@ -201,9 +202,13 @@ func (r request) takeTurn(signals <-chan os.Signal, runs int) (*turn, error) {
 	if err != nil {
 		return nil, err
 	}
+	limit, err := limitOf(r.lane)
+	if err != nil {
+		return nil, err
+	}
 	repo := checkout(folder)
 	t := &turn{signals: signals, env: env, folder: folder, repo: repo, project: projectFolder(repo),
-		key: comparisonKey(r.command, r.before, folder, repo), runsLeft: runs}
+		key: comparisonKey(r.command, r.before, folder, repo), limit: limit, runsLeft: runs}
 	stateFolder, err := home()
 	if err != nil {
 		return nil, err
@@ -219,7 +224,7 @@ func (r request) takeTurn(signals <-chan os.Signal, runs int) (*turn, error) {
 	t.waitingSince = joined
 	t.place, err = q.Join(queue.Ticket{
 		PID: os.Getpid(), State: queue.Waiting, Lane: r.lane, Command: shellquote.Join(r.command), Folder: folder,
-		Joined: joined, Since: joined, Expected: t.expected(), Source: expected.Source,
+		Checkout: repo, Limit: limit, Joined: joined, Since: joined, Expected: t.expected(), Source: expected.Source,
 	})
 	if err != nil {
 		return nil, err
@@ -238,7 +243,7 @@ func (r request) run(t *turn) (finished store.Run, performance dotnet.Performanc
 		t.runsLeft--
 		t.waitingSince = time.Now()
 	}()
-	if err := waitForOutsideDotnet(r.lane, t.signals); err != nil {
+	if err := waitForOutsideDotnet(t.place, r.lane, t.signals); err != nil {
 		return finished, performance, err
 	}
 	waited := time.Since(t.waitingSince)
@@ -264,6 +269,9 @@ func (r request) run(t *turn) (finished store.Run, performance dotnet.Performanc
 	env, err := environment(r.lane)
 	if err != nil {
 		return finished, performance, err
+	}
+	if r.lane == queue.Dotnet && t.limit > queue.DefaultLimit {
+		env = append(env, dotnet.WithoutNodeReuse)
 	}
 	path, err := lookPath(r.command[0], env)
 	if err != nil {
@@ -378,15 +386,19 @@ func waitForTurn(place *queue.Place, signals <-chan os.Signal) error {
 	}
 }
 
-func waitForOutsideDotnet(lane queue.Lane, signals <-chan os.Signal) error {
+func waitForOutsideDotnet(place *queue.Place, lane queue.Lane, signals <-chan os.Signal) error {
 	announced := false
 	for lane.Conflicts(queue.Dotnet) {
+		neighbours, err := place.NeighbourPIDs()
+		if err != nil {
+			return err
+		}
 		processes, err := process.ListWithoutBuildServers()
 		if err != nil {
 			say("cannot see dotnet commands started without baton: %v", err)
 			return nil
 		}
-		build, found := dotnet.FindBuild(processes)
+		build, found := dotnet.FindBuild(process.WithoutTrees(processes, neighbours))
 		if !found {
 			return nil
 		}
@@ -578,7 +590,7 @@ func lastTime(r store.Run, earlier []store.Run) string {
 	}
 	last := earlier[0]
 	if r.Busy.Valid || last.Busy.Valid {
-		reasons = append(reasons, busyQueue)
+		reasons = append(reasons, busyRun)
 	}
 	return fmt.Sprintf("; last time %s (run %d, compiled %s), median of %d earlier: %s%s", duration(last.Took), last.ID,
 		compiled(last), len(earlier), duration(store.MedianTook(earlier)), notComparable(reasons))

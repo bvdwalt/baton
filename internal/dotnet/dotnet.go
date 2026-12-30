@@ -11,6 +11,9 @@ import (
 
 const Name = "dotnet"
 
+// WithoutNodeReuse makes MSBuild start its own nodes, so that a node never works for two runs.
+const WithoutNodeReuse = "MSBUILDDISABLENODEREUSE=1"
+
 var (
 	msbuildVerbs = []string{"build", "test", "restore", "publish", "pack", "clean", "msbuild"}
 	buildVerbs   = append([]string{"vstest", "format", "ef"}, msbuildVerbs...)

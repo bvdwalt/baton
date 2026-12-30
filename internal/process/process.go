@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -59,6 +60,14 @@ func tree(processes []Process, root int) []int {
 		}
 	}
 	return pids
+}
+
+func WithoutTrees(processes []Process, roots []int) []Process {
+	var started []int
+	for _, root := range roots {
+		started = append(started, tree(processes, root)...)
+	}
+	return slices.DeleteFunc(slices.Clone(processes), func(p Process) bool { return slices.Contains(started, p.PID) })
 }
 
 func Identify(pid int) (Identity, error) {
