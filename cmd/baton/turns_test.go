@@ -75,10 +75,13 @@ func TestOnlyAComparisonKeepsItsTurnBetweenRounds(t *testing.T) {
 func TestQueueShowsTheTimeForTheRemainingRounds(t *testing.T) {
 	s := newSandbox(t)
 	s.earlierRun("sh work", 10*time.Second)
-	s.script("repo/work", "sleep 0.7")
+	s.script("repo/work", "read line < gate")
+	gate := filepath.Join(s.repo, "gate")
+	check(t, syscall.Mkfifo(gate, 0o600))
 	p := s.start("--a", "one=", "--b", "two=", "--times", "2", "sh", "work")
 	for _, want := range []string{"~40.0s", "~30.0s", "~20.0s", "~10.0s"} {
 		s.eventually(want, func() bool { return strings.Contains(s.baton("queue").stdout, want+" (earlier runs)") })
+		check(t, os.WriteFile(gate, []byte("go\n"), 0o600))
 	}
 	equal(t, "exit code", p.wait(), 0)
 }
