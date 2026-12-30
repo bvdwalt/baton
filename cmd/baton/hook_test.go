@@ -26,7 +26,6 @@ func TestUnqueuedBuild(t *testing.T) {
 		`baton dotnet build X; dotnet test`:            "test",
 		`baton dotnet build X`:                         "",
 		`nohup baton dotnet build X`:                   "",
-		`dn build X`:                                   "",
 		`baton -- sh -c "dotnet build"`:                "",
 		`dotnet --version`:                             "",
 		`dotnet --list-sdks`:                           "",

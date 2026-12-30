@@ -175,7 +175,7 @@ func (w wrapper) parseOption(option string) (valueFollows, known bool) {
 // An unknown option may take a value, so any word that could start a build counts. This can deny a harmless command.
 func inspectEveryWord(args []string) (verb string, found bool) {
 	for i, arg := range args {
-		if name := filepath.Base(arg); name == "baton" || name == shortName {
+		if filepath.Base(arg) == "baton" {
 			return "", false
 		}
 		if verb, found := unqueuedBuild(arg); found {
