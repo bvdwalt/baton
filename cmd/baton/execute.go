@@ -117,125 +117,144 @@ func variable(env []string, name string) string {
 	return ""
 }
 
-func (r request) execute() (err error) {
+type turn struct {
+	place   *queue.Place
+	signals <-chan os.Signal
+	env     []string
+	folder  string
+	repo    string
+	project string
+	key     string
+	waited  time.Duration
+}
+
+func (r request) execute() error {
 	signals, stop := process.StopSignals()
 	defer stop()
-
-	env, err := environment(r.lane)
+	t, err := r.takeTurn(signals)
 	if err != nil {
 		return err
 	}
+	finished, performance, err := r.run(t)
+	busy, leaveErr := t.place.Leave()
+	if err != nil {
+		return errors.Join(err, leaveErr)
+	}
+	if leaveErr != nil {
+		say("could not leave the queue: %v", leaveErr)
+	}
+	finished.Busy = laneNames(busy)
+	return save(finished, performance)
+}
+
+func (r request) takeTurn(signals <-chan os.Signal) (turn, error) {
+	env, err := environment(r.lane)
+	if err != nil {
+		return turn{}, err
+	}
 	if _, err := lookPath(r.command[0], env); err != nil {
-		return err
+		return turn{}, err
 	}
 	folder, err := workingFolder()
 	if err != nil {
-		return err
+		return turn{}, err
 	}
 	repo := checkout(folder)
-	project := projectFolder(repo)
-	key := comparisonKey(r.command, r.before, folder, repo)
+	t := turn{signals: signals, env: env, folder: folder, repo: repo, project: projectFolder(repo),
+		key: comparisonKey(r.command, r.before, folder, repo)}
 	stateFolder, err := home()
 	if err != nil {
-		return err
+		return turn{}, err
 	}
 	q, err := queue.Open(stateFolder)
 	if err != nil {
-		return err
+		return turn{}, err
 	}
 
-	expected := estimate(r.command, project, key)
+	expected := estimate(r.command, t.project, t.key)
 	joined := time.Now()
-	place, err := q.Join(queue.Ticket{
+	t.place, err = q.Join(queue.Ticket{
 		PID: os.Getpid(), State: queue.Waiting, Lane: r.lane, Command: shellquote.Join(r.command), Folder: folder,
 		Joined: joined, Since: joined, Expected: expected.Took, Source: expected.Source,
 	})
 	if err != nil {
-		return err
+		return turn{}, err
 	}
-	left := false
-	leave := func() ([]queue.Lane, error) {
-		left = true
-		return place.Leave()
+	if err := waitForTurn(t.place, r.lane, signals); err != nil {
+		_, leaveErr := t.place.Leave()
+		return turn{}, errors.Join(err, leaveErr)
 	}
-	defer func() {
-		if !left {
-			_, leaveErr := leave()
-			err = errors.Join(err, leaveErr)
-		}
-	}()
+	t.waited = time.Since(joined)
+	return t, nil
+}
 
-	if err := waitForTurn(place, r.lane, signals); err != nil {
-		return err
-	}
-	waited := time.Since(joined)
-
-	if err := place.Prepare(); err != nil {
-		return err
+func (r request) run(t turn) (finished store.Run, performance dotnet.Performance, err error) {
+	if err := t.place.Prepare(); err != nil {
+		return finished, performance, err
 	}
 	for _, setup := range []string{r.switchTo, r.before} {
 		if setup == "" {
 			continue
 		}
-		result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), "/bin/sh",
-			[]string{"sh", "-c", setup}, signals, func(int) {})
+		result, err := launch(t.place, append(t.env, activeLaneVariable+"="+string(r.lane)), "/bin/sh",
+			[]string{"sh", "-c", setup}, t.signals, func(int) {})
 		if err != nil {
-			return err
+			return finished, performance, err
 		}
 		if result.ExitCode != 0 {
 			say("'%s' failed with exit code %d", setup, result.ExitCode)
-			return exitError(result.ExitCode)
+			return finished, performance, exitError(result.ExitCode)
 		}
 	}
 
 	// A variant can have another global.json.
-	if env, err = environment(r.lane); err != nil {
-		return err
+	env, err := environment(r.lane)
+	if err != nil {
+		return finished, performance, err
 	}
 	path, err := lookPath(r.command[0], env)
 	if err != nil {
-		return err
+		return finished, performance, err
 	}
 	temporary, err := os.MkdirTemp("", "baton-")
 	if err != nil {
-		return err
+		return finished, performance, err
 	}
 	defer func() { _ = os.RemoveAll(temporary) }()
 	log := filepath.Join(temporary, "performance.log")
 
-	saved := store.Run{
-		Started: store.FormatStarted(time.Now()), Key: key, Command: shellquote.Join(r.command), Label: r.label,
-		Repo: repo, ProjectFolder: project, Branch: git("branch", "--show-current"),
-		SHA: git("rev-parse", "--short", "HEAD"), Dirty: changedFiles(), Waited: waited, Load: load(),
+	finished = store.Run{
+		Started: store.FormatStarted(time.Now()), Key: t.key, Command: shellquote.Join(r.command), Label: r.label,
+		Repo: t.repo, ProjectFolder: t.project, Branch: git("branch", "--show-current"),
+		SHA: git("rev-parse", "--short", "HEAD"), Dirty: changedFiles(), Waited: t.waited, Load: load(),
 		Power: power.Source(), Comparison: r.comparison, Queue: sql.Null[string]{V: string(r.lane), Valid: true},
 	}
-	if err := place.Run(); err != nil {
-		return err
+	if err := t.place.Run(); err != nil {
+		return finished, performance, err
 	}
-	watch := newRunWatch(place, r.lane, log, folder)
-	result, err := launch(place, append(env, activeLaneVariable+"="+string(r.lane)), path,
-		dotnet.WithPerformanceLog(r.command, log), signals, watch.start)
-	watch.stop(&saved)
+	watch := newRunWatch(t.place, r.lane, log, t.folder)
+	result, err := launch(t.place, append(env, activeLaneVariable+"="+string(r.lane)), path,
+		dotnet.WithPerformanceLog(r.command, log), t.signals, watch.start)
+	watch.stop(&finished)
 	if err != nil {
-		return err
+		return finished, performance, err
 	}
-	saved.ExitCode, saved.Interrupted = result.ExitCode, result.Interrupted
-	saved.Took, saved.CPU = result.Took, result.CPU
-	saved.PowerEnd = power.Source()
-	busy, err := leave()
-	if err != nil {
-		say("could not leave the queue: %v", err)
-	}
-	saved.Busy = laneNames(busy)
-	performance, err := dotnet.ReadPerformance(log)
+	finished.ExitCode, finished.Interrupted = result.ExitCode, result.Interrupted
+	finished.Took, finished.CPU = result.Took, result.CPU
+	finished.PowerEnd = power.Source()
+	performance, err = dotnet.ReadPerformance(log)
 	if err != nil {
 		say("cannot read the build timings: %v", err)
 	}
-	if err := withStore(func(s *store.Store) error { return saveAndReport(s, saved, performance) }); err != nil {
+	return finished, performance, nil
+}
+
+func save(finished store.Run, performance dotnet.Performance) error {
+	if err := withStore(func(s *store.Store) error { return saveAndReport(s, finished, performance) }); err != nil {
 		say("could not save this run: %v", err)
 	}
-	if result.ExitCode != 0 {
-		return exitError(result.ExitCode)
+	if finished.ExitCode != 0 {
+		return exitError(finished.ExitCode)
 	}
 	return nil
 }
